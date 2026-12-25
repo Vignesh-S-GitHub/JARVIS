@@ -3,7 +3,7 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["QT_QUICK_BACKEND"] = "software"
-from PySide6.QtCore import QPoint, Qt, QUrl
+from PySide6.QtCore import QObject, QPoint, Qt, QUrl
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -62,6 +62,55 @@ def test_windows(tmp_path, monkeypatch):
             win = next(w for w in app.allWindows() if w.isVisible() and w.width() > 600)
             assert isinstance(win, QQuickWindow)
             assert win.grabWindow().save(str(Path("build") / (name + ".png")))
+    import hashlib
+
+    import httpx
+
+    from jarvis_mini import hub
+
+    content = b"GGUF" + b"fixture"
+    sha = hashlib.sha256(content).hexdigest()
+
+    def fixture(request):
+        if request.url.path.startswith("/api/"):
+            return httpx.Response(
+                200,
+                json={
+                    "sha": "a" * 40,
+                    "siblings": [
+                        {
+                            "rfilename": "sample.gguf",
+                            "size": len(content),
+                            "lfs": {"sha256": sha},
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(200, content=content)
+
+    monkeypatch.setattr(
+        hub, "client", lambda: httpx.Client(transport=httpx.MockTransport(fixture))
+    )
+
+    def wait_for_job():
+        for _ in range(250):
+            if not host.busy:
+                break
+            QTest.qWait(10)
+        assert not host.busy
+
+    host.action("Models")
+    host.lookup("owner/repo")
+    wait_for_job()
+    files = root.findChild(QObject, "hubFiles")
+    assert files is not None and files.property("count") == 1
+    host.download("different/repo", 0)
+    assert not host.busy and not host.p.model
+    host.download("owner/repo", 0)
+    wait_for_job()
+    assert Path(host.p.model).read_bytes() == content
+    library = root.findChild(QObject, "library")
+    assert library is not None and library.property("count") == 1
     host.p.fullscreen = False
     host.action("test")
     QTest.qWait(80)

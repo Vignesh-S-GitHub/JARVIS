@@ -34,6 +34,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
+from . import hub
 from .ai import Engine, local_tags
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
 from .windows import Shortcuts
@@ -126,6 +127,10 @@ class Host(QObject):
     reply = Signal(str)
     partial = Signal(str)
     transcript = Signal(str)
+    choices = Signal(list)
+    libraryChanged = Signal(list)
+    hubStatus = Signal(str)
+    percent = Signal(int)
     completed = Signal(object)
 
     def __init__(self, app: QApplication, home: Path, smoke: bool = False):
@@ -134,6 +139,9 @@ class Host(QObject):
         self.store = Store(home / "jarvis.db")
         self.p = self.store.p
         self.engine = Engine()
+        self.model_folder = home / "models"
+        self.catalog: list[hub.ModelFile] = []
+        self.library: list[Path] = []
         self.busy = ""
         self.history: list[dict] = []
         self.results: list[Path] = []
@@ -339,6 +347,8 @@ class Host(QObject):
     @Slot(str)
     def action(self, name: str) -> None:
         now = time.time()
+        if name == "Models":
+            self.refresh_models()
         if name == "quit":
             self.app.quit()
             return
@@ -412,6 +422,77 @@ class Host(QObject):
             self.showPage.emit(name)
         self.publish()
 
+    def refresh_models(self) -> None:
+        self.library = hub.local_models(self.model_folder)
+        self.libraryChanged.emit([p.name for p in self.library])
+
+    @Slot()
+    def open_models(self) -> None:
+        try:
+            self.model_folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(self.model_folder)
+            self.refresh_models()
+        except OSError:
+            self.hubStatus.emit("Could not open your local models folder.")
+
+    @Slot(int)
+    def choose_model(self, index: int) -> None:
+        if self.busy or not 0 <= index < len(self.library):
+            return
+        path = self.library[index]
+        if path.is_symlink() or not path.is_file():
+            self.refresh_models()
+            self.hubStatus.emit("That file is no longer available.")
+            return
+        self.engine.unload()
+        self.p.ollama = ""
+        self.p.model = str(path)
+        self.store.save()
+        self.hubStatus.emit("Selected for your next chat.")
+        self.publish()
+
+    @Slot(str)
+    def lookup(self, repo: str) -> None:
+        if self.busy:
+            return
+        self.catalog = []
+        self.choices.emit([])
+        self.hubStatus.emit("Looking up public GGUF files…")
+        self.start("Finding models", lambda: self.hub_request(repo, None))
+
+    @Slot(str, int)
+    def download(self, repo: str, index: int) -> None:
+        if self.busy or not 0 <= index < len(self.catalog):
+            return
+        item = self.catalog[index]
+        if item.repo != repo.strip():
+            self.hubStatus.emit("The repository changed. Find files again.")
+            return
+        self.percent.emit(0)
+        self.hubStatus.emit("Downloading and verifying…")
+        self.start("Downloading", lambda: self.hub_request(repo, item))
+
+    def hub_request(
+        self, repo: str, item: hub.ModelFile | None
+    ) -> list[hub.ModelFile] | Path | str:
+        try:
+            with hub.client() as client:
+                if item is None:
+                    return hub.lookup(repo, client)
+                return hub.install(
+                    item,
+                    self.model_folder,
+                    client,
+                    self.engine.stop.is_set,
+                    self.percent.emit,
+                )
+        except hub.HubError as exc:
+            return str(exc)
+        except httpx.HTTPError:
+            return "Hugging Face is unavailable. Check the connection and retry."
+        except OSError:
+            return "Cannot save the file. Check free space and folder permissions."
+
     def list_tags(self) -> list[str]:
         with httpx.Client(trust_env=False) as client:
             return local_tags(client)
@@ -433,10 +514,29 @@ class Host(QObject):
         self.busy = ""
         if self.engine.stop.is_set():
             self.message = "Stopped."
+            if job in ("Finding models", "Downloading"):
+                self.message = ""
+                self.refresh_models()
+                self.hubStatus.emit("Stopped. Partial downloads are discarded.")
             if job == "Searching":
                 self.file_status, self.message = self.message, ""
             if job == "Thinking":
                 self.reply.emit(self.message)
+        elif job in ("Finding models", "Downloading"):
+            if isinstance(result, str):
+                self.hubStatus.emit(result)
+            elif isinstance(result, list):
+                self.catalog = result
+                self.choices.emit([item.label for item in self.catalog])
+                self.hubStatus.emit(
+                    f"{len(result)} single-file GGUF options. Check size and hardware before downloading."
+                )
+            elif isinstance(result, Path):
+                self.refresh_models()
+                self.choose_model(self.library.index(result))
+                self.hubStatus.emit("Verified and selected for your next chat.")
+            else:
+                self.hubStatus.emit("Request failed. Try again.")
         elif result is None:
             self.message = {
                 "Thinking": "Could not load or query this model. Check the file and available memory.",
@@ -678,6 +778,7 @@ def run(home: Path, smoke: bool = False) -> int:
     engine.load(QUrl.fromLocalFile(str(HERE / "Main.qml")))
     if not engine.rootObjects():
         return 1
+    host.refresh_models()
     host.tick()
     app.screenRemoved.connect(host.snap)
     app.aboutToQuit.connect(host.close)

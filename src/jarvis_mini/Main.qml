@@ -66,7 +66,24 @@ Window {
     }
     Connections {
         target: host
+        function onChoices(items) {
+            files.model = items;
+            files.currentIndex = items.length ? 0 : -1;
+        }
+        function onLibraryChanged(items) {
+            library.model = items;
+            library.currentIndex = items.length ? Math.max(0, items.indexOf(s.modelName)) : -1;
+        }
+        function onHubStatus(note) {
+            feedback.text = note;
+        }
+        function onPercent(value) {
+            progress.value = value;
+        }
+
         function onUpdated(data) {
+            if (data.modelName !== s.modelName && library.count > 0)
+                library.currentIndex = Math.max(0, library.find(data.modelName));
             if (JSON.stringify(buddy.matches) !== JSON.stringify(data.results))
                 buddy.matches = data.results;
             buddy.s = data;
@@ -223,6 +240,57 @@ Window {
             font.weight: 600
             color: b.primary ? "#061729" : "#e8f1ff"
             font.pixelSize: 14
+        }
+    }
+    component Picker: ComboBox {
+        id: pick
+        Layout.fillWidth: true
+        Layout.minimumWidth: 60
+        implicitHeight: 44
+        implicitWidth: 130
+        font.family: "Segoe UI"
+        font.pixelSize: 14
+        palette.base: "#10253e"
+        palette.text: "white"
+        palette.buttonText: cyan
+        indicator: Txt {
+            text: "›"
+            rotation: 90
+            font.pixelSize: 20
+            color: cyan
+            x: pick.width - 26
+            y: 6
+        }
+        palette.window: "#10253e"
+        palette.windowText: "white"
+        palette.highlight: "#24516a"
+        palette.highlightedText: "white"
+        contentItem: Txt {
+            leftPadding: 8
+            rightPadding: 24
+            text: pick.displayText
+            font.pixelSize: 14
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideMiddle
+        }
+        background: Rectangle {
+            color: "#10253e"
+            radius: 10
+            border.color: pick.activeFocus ? cyan : edge
+        }
+        delegate: ItemDelegate {
+            required property string modelData
+            required property int index
+            width: pick.width
+            contentItem: Txt {
+                text: modelData
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+            }
+            highlighted: pick.highlightedIndex === index
+            background: Rectangle {
+                color: parent.highlighted ? "#235575" : "#132b47"
+            }
         }
     }
     component Field: TextField {
@@ -780,15 +848,108 @@ Window {
                             width: models.availableWidth
                             spacing: 16
                             Heading {
-                                text: "Local conversation"
+                                text: "Hugging Face"
                             }
                             Hint {
-                                text: s.modelName ? (s.loaded ? "Loaded · " : "Selected · ") + s.modelName : "No model selected. Reminders, timers and search work offline."
+                                text: "Choose a public repository or enter its owner/name. Only download models you trust."
+                            }
+                            RowLayout {
+                                Picker {
+                                    id: presets
+                                    objectName: "presets"
+                                    model: ["Qwen3 4B", "Qwen3 1.7B", "Custom ID"]
+                                    Layout.preferredWidth: 140
+                                    Layout.fillWidth: false
+                                    enabled: !s.job
+                                    onActivated: index => {
+                                        repo.text = ["Qwen/Qwen3-4B-GGUF", "Qwen/Qwen3-1.7B-GGUF", ""][index];
+                                        repo.forceActiveFocus();
+                                    }
+                                }
+                                Field {
+                                    id: repo
+                                    objectName: "hubRepo"
+                                    text: "Qwen/Qwen3-4B-GGUF"
+                                    placeholderText: "owner/model-GGUF"
+                                    enabled: !s.job
+                                    onTextEdited: presets.currentIndex = 2
+                                    onTextChanged: {
+                                        files.model = [];
+                                        feedback.text = "";
+                                    }
+                                    onAccepted: if (text.trim())
+                                        host.lookup(text)
+                                }
+                                Btn {
+                                    text: "Find files"
+                                    enabled: !!repo.text.trim() && !s.job
+                                    onClicked: host.lookup(repo.text)
+                                }
+                            }
+                            RowLayout {
+                                visible: files.count > 0
+                                Picker {
+                                    id: files
+                                    objectName: "hubFiles"
+                                    enabled: !s.job
+                                }
+                                Btn {
+                                    text: "Download"
+                                    primary: true
+                                    enabled: files.currentIndex >= 0 && !s.job
+                                    onClicked: host.download(repo.text, files.currentIndex)
+                                }
+                            }
+                            RowLayout {
+                                visible: s.job === "Downloading"
+                                ProgressBar {
+                                    id: progress
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 100
+                                }
+                                Txt {
+                                    text: progress.value + "%"
+                                    color: cyan
+                                }
+                            }
+                            Hint {
+                                id: feedback
+                                objectName: "hubFeedback"
+                                visible: !!text
+                                color: cyan
+                            }
+                            Rule {}
+                            RowLayout {
+                                Heading {
+                                    text: "Local models"
+                                    Layout.fillWidth: true
+                                }
+                                Btn {
+                                    text: "Open folder"
+                                    onClicked: host.open_models()
+                                }
+                            }
+                            RowLayout {
+                                visible: library.count > 0
+                                Picker {
+                                    id: library
+                                    objectName: "library"
+                                    enabled: !s.job
+                                }
+                                Btn {
+                                    text: "Use model"
+                                    primary: true
+                                    enabled: !s.job && library.currentIndex >= 0
+                                    onClicked: host.choose_model(library.currentIndex)
+                                }
+                            }
+                            Hint {
+                                text: s.modelName ? (s.loaded ? "Loaded · " : "Selected · ") + s.modelName : "No model selected. Reminders, timers and search still work."
                             }
                             RowLayout {
                                 Btn {
                                     text: "Import GGUF"
-                                    primary: true
                                     enabled: !s.job
                                     onClicked: host.action("model")
                                 }
@@ -817,7 +978,7 @@ Window {
                                 }
                             }
                             Hint {
-                                text: "Use trusted model files only. Recommended • Qwen3 4B Q4_K_M. Use local-only Ollama with cloud features disabled."
+                                text: "Use local-only Ollama with cloud features disabled."
                             }
                             RowLayout {
                                 Txt {

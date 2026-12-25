@@ -10,6 +10,16 @@ A small floating Windows 11 companion with local reminders, push-to-talk, chat a
 4. In Find files, select one trusted local directory and enter filename words or extensions, e.g. “project pdf”. Search is case-insensitive and limited to 100 matches or about 20 seconds. It skips dot folders and directory junctions. File contents are not indexed. Unrecognized file types open the containing folder. Remove folder access in Settings.
 5. Ctrl+Alt+J summons chat, F opens Files, H toggles visibility, D pauses or resumes reminders for one hour. All four use Ctrl+Alt and register only if available. Check Settings for successful registrations.
 
+## Hugging Face model picker
+
+Open **Models**, choose Qwen3 4B or Qwen3 1.7B, or type a public repository ID such as `Qwen/Qwen3-4B-GGUF`. Click **Find files** to request metadata. Choose a GGUF by filename and size, then click **Download**. Q4_K_M is listed first where available. File size is the transfer size. RAM needs and llama.cpp architecture support vary by model.
+
+The picker contacts Hugging Face only on request. It sends the repository and file request, without chat, local file data or login credentials. It excludes split shards, common auxiliary files and entries without a published SHA-256. Gated and private models require authorized manual access and **Import GGUF**. Use only sources and licenses you trust.
+
+The download uses the selected repository revision and checks free disk space, GGUF header, byte count and SHA-256 before installation. **Stop** cancels a transfer and discards its partial file. Retrying starts over. The desktop and reminders remain active during a transfer. Chat, file search and transcription share a single background job slot with downloads.
+
+JARVIS selects the verified file for your next chat. Use **Local models → Use model** to switch later or **Open folder** to inspect `%LOCALAPPDATA%\JarvisMini\models`. File names include a short hash to avoid conflicts. Existing verified downloads are reused. Importing external GGUF files still works without copying them.
+
 ## Optional offline AI
 
 With a trusted GGUF file, select Models → Import GGUF. The bundled CPU llama.cpp worker starts when a question needs it. It listens on loopback with a temporary credential. It unloads after 10 minutes idle by default. For local Ollama instead, disable cloud features on your Ollama server and use Check Ollama. JARVIS filters known remote entries. Only connect to a trusted local installation.
