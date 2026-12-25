@@ -31,14 +31,24 @@ Window {
     readonly property color muted: "#abc1db"
     readonly property color edge: "#29415f"
     color: "transparent"
-    width: s.size
-    height: Math.ceil(s.size * 1.05) + (badge.visible ? 20 : 0)
+    width: Math.max(100, s.size)
+    height: Math.ceil(s.size * 1.05) + 36 + (badge.visible ? 20 : 0)
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | (s.passthrough ? Qt.WindowTransparentForInput : 0) | (s.top ? Qt.WindowStaysOnTopHint : 0)
     visible: s.visible
     title: "JARVIS"
     onVisibleChanged: if (visible)
         locate()
 
+    function restorePet() {
+        if (!s.visible || !s.top)
+            return;
+        if (!visible || visibility === Window.Minimized)
+            showNormal();
+        raise();
+        locate();
+    }
+    onVisibilityChanged: if (visibility === Window.Minimized && s.top)
+        Qt.callLater(buddy.restorePet)
     function locate() {
         if (!drag.pressed && !stroll.running && s.x !== undefined) {
             x = s.x;
@@ -90,16 +100,29 @@ Window {
                 buddy.matches = data.results;
             let previous = buddy.s;
             buddy.s = data;
-            if (previous.job && !data.job)
-                avatar.react(data.failed ? "oops" : "celebrate", 1500);
+            if (previous.job && !data.job) {
+                let remote = ["Finding models", "Downloading", "Checking Ollama"].includes(previous.job);
+                avatar.react(data.failed ? (remote ? "offline" : "oops") : "success", 1500);
+            } else if (data.charging && previous.charging === false)
+                avatar.react("charge", 2200);
+            else if (data.low && previous.low === false)
+                avatar.react("low", 2400);
+            else if (data.highLoad && !previous.highLoad)
+                avatar.react("hot", 1800);
+            else if (data.countdown && !previous.countdown)
+                avatar.react("timer", 2000);
             if (previous.sleeping && !data.sleeping)
-                avatar.react("stretch", 1900);
+                avatar.react("wake", 1900);
             if (!data.visible || !data.motion || !data.roam || data.locked)
                 buddy.stopWalk();
             buddy.locate();
         }
         function onShowPage(name) {
-            buddy.openPage(name);
+            if (name === "Goodbye") {
+                avatar.demo = false;
+                avatar.react("exit", 1100);
+            } else
+                buddy.openPage(name);
         }
         function onNotice(title) {
             buddy.alertText = title;
@@ -124,7 +147,8 @@ Window {
     }
     Pet {
         id: avatar
-        width: parent.width
+        width: buddy.s.size
+        anchors.horizontalCenter: parent.horizontalCenter
         height: width * 1.05
         stateData: buddy.s
         playing: buddy.visible
@@ -143,7 +167,7 @@ Window {
         interval: 6400
         repeat: true
         onTriggered: {
-            if (avatar.activity !== "idle")
+            if (!["idle","left","right"].includes(avatar.activity))
                 return;
             let start = buddy.screen.virtualX;
             let edge = start + buddy.screen.width - buddy.width;
@@ -189,10 +213,96 @@ Window {
         }
     }
     Rectangle {
+        id: dock
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.ceil(avatar.height)
+        width: 100
+        height: 34
+        radius: 17
+        color: "#f00b192f"
+        border.color: "#496380"
+        Row {
+            anchors.centerIn: parent
+            spacing: 2
+            Repeater {
+                model: ["Voice", "Dictate", "menu"]
+                delegate: Rectangle {
+                    id: tool
+                    required property string modelData
+                    required property int index
+                    objectName: "dock" + modelData
+                    readonly property bool active: !!buddy.s.recording && (buddy.s.dictating ? index === 1 : index === 0)
+                    width: 30
+                    height: 28
+                    radius: 14
+                    color: active ? "#ff5a66" : hover.containsMouse ? "#27516e" : "transparent"
+                    opacity: enabled ? 1 : .45
+                    enabled: index === 2 || (!buddy.s.job && (!buddy.s.recording || active))
+                    Accessible.role: Accessible.Button
+                    Accessible.name: active ? "Stop recording" : ["Voice commands", "Dictate text", "Quick actions"][index]
+                    Accessible.onPressAction: host.action(modelData)
+                    Canvas {
+                        anchors.centerIn: parent
+                        width: 44
+                        height: 44
+                        scale: 0.5
+                        property bool stopping: tool.active
+                        onStoppingChanged: requestPaint()
+                        onPaint: {
+                            const c = getContext("2d");
+                            c.reset();
+                            c.clearRect(0,0,44,44);
+                            c.scale(2,2);
+                            c.lineWidth = 1.6;
+                            c.lineCap = "round";
+                            c.fillStyle = c.strokeStyle = stopping ? "#ffffff" : tool.index === 0 ? buddy.cyan : "#e2efff";
+                            c.beginPath();
+                            if (stopping) {
+                                c.roundedRect(6,6,10,10,2,2);
+                                c.fill();
+                            } else if (tool.index === 0) {
+                                c.roundedRect(8,2,6,11,3,3);
+                                c.fill();
+                                c.beginPath();
+                                c.arc(11,10,6,0,Math.PI);
+                                c.moveTo(11,16); c.lineTo(11,19);
+                                c.moveTo(8,19); c.lineTo(14,19);
+                                c.stroke();
+                            } else if (tool.index === 1) {
+                                c.roundedRect(2,5,18,12,2,2);
+                                c.moveTo(8,14); c.lineTo(14,14);
+                                c.stroke();
+                                for(let x=5; x<=17; x+=3)
+                                    for(let y=8; y<=11; y+=3)
+                                        c.fillRect(x-.7,y-.7,1.4,1.4);
+                            } else {
+                                for(let x=5; x<=17; x+=6) {
+                                    c.beginPath();
+                                    c.arc(x,11,1.6,0,2*Math.PI);
+                                    c.fill();
+                                }
+                            }
+                        }
+                    }
+                    MouseArea {
+                        id: hover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: host.action(tool.modelData)
+                    }
+                    ToolTip.visible: hover.containsMouse
+                    ToolTip.delay: 400
+                    ToolTip.text: active ? "Stop recording" : ["Voice commands  ·  Ctrl+Alt+F", "Dictate into the active app  ·  Ctrl+Alt+T", "Quick actions"][index]
+                }
+            }
+        }
+    }
+    Rectangle {
         id: badge
         visible: !!(s.focus || s.job || s.recording || avatar.demo || buddy.responseBadge)
         anchors.horizontalCenter: parent.horizontalCenter
-        y: avatar.height
+        y: avatar.height + 36
         color: panel
         radius: 9
         width: Math.min(parent.width, stateText.implicitWidth + 12)
@@ -202,7 +312,7 @@ Window {
             anchors.centerIn: parent
             width: parent.width - 6
             horizontalAlignment: Text.AlignHCenter
-            text: s.recording ? "Listening" : avatar.demo ? avatar.activity : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
+            text: s.recording ? (s.dictating ? "Dictating" : "Listening") : avatar.demo ? avatar.labels[avatar.demoIndex] : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
             font.pixelSize: 11
             elide: Text.ElideRight
             color: cyan
@@ -215,7 +325,7 @@ Window {
     }
     MouseArea {
         id: drag
-        anchors.fill: parent
+        anchors.fill: avatar
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         property point start
@@ -462,6 +572,11 @@ Window {
     }
     Window {
         id: dash
+        objectName: "dashboard"
+        onVisibilityChanged: {
+            if ((visibility === Window.Minimized || visibility === Window.Hidden) && buddy.s.visible && buddy.s.top)
+                Qt.callLater(buddy.restorePet);
+        }
         transientParent: null
         title: "JARVIS"
         width: Math.min(880, Screen.desktopAvailableWidth - 40)
@@ -472,7 +587,6 @@ Window {
         onClosing: close => {
             close.accepted = false;
             hide();
-            host.stop_audio();
         }
         Shortcut {
             sequence: "Escape"
@@ -1050,15 +1164,27 @@ Window {
                                 pref: "motion"
                             }
                             RowLayout {
-                                Hint {
-                                    text: "Move across the helmet to pet JARVIS. Drag to fly."
+                                Picker {
+                                    id: moveSelector
+                                    objectName: "moveSelector"
+                                    model: avatar.labels
+                                    enabled: !!s.motion
+                                    onActivated: index => avatar.preview(index, true)
                                 }
                                 Btn {
-                                    text: avatar.demo ? "End preview" : "Preview moves"
+                                    text: "Replay"
+                                    enabled: !!s.motion
+                                    onClicked: avatar.preview(moveSelector.currentIndex, true)
+                                }
+                                Btn {
+                                    text: avatar.demo ? "Stop" : "Play all"
                                     primary: true
                                     enabled: !!s.motion
                                     onClicked: avatar.toggleDemo()
                                 }
+                            }
+                            Hint {
+                                text: avatar.demo ? "Previewing  " + avatar.labels[avatar.demoIndex] : "40 moves and 6 extra reactions"
                             }
                             SwitchRow {
                                 label: "Short walks when idle"
@@ -1071,7 +1197,8 @@ Window {
                                 pref: "locked"
                             }
                             SwitchRow {
-                                label: "Hide in fullscreen"
+                                label: s.top ? "Fullscreen hiding disabled while pinned" : "Hide in fullscreen"
+                                enabled: !s.top
                                 pref: "fullscreen"
                             }
                             Rule {}
@@ -1087,7 +1214,7 @@ Window {
                                 pref: "controls"
                             }
                             Hint {
-                                text: "In the target app, press Ctrl+Alt+F before and after speaking. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Commands run immediately."
+                                text: "Use Ctrl+Alt+T to dictate text or Ctrl+Alt+F for commands. Press again to finish. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Commands run immediately."
                             }
                             Hint {
                                 text: s.folder || "Search scope · Documents, Downloads and Desktop"

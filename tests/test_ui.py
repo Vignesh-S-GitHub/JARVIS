@@ -79,6 +79,35 @@ def test_windows(tmp_path, monkeypatch):
     assert calls == [("tab", 42)]
     host.change("controls", False)
     host.action("forget")
+    host.dictating = True
+    host.target = 42
+    host.execute_voice("Jarvis, click.")
+    assert calls[-1] == ("Jarvis, click.", 42)
+    assert not host.dictating and not host.target
+    dash = root.findChild(QQuickWindow, "dashboard")
+    assert dash is not None
+    dash.showMinimized()
+    QTest.qWait(120)
+    assert root.isVisible() and root.flags() & Qt.WindowType.WindowStaysOnTopHint
+    dash.showNormal()
+    assert root.findChild(QObject, "moveSelector").property("count") == 46
+    with monkeypatch.context() as local:
+        local.setattr("jarvis.app.fullscreen", lambda: True)
+        host.p.fullscreen = True
+        host.tick()
+        assert root.isVisible()
+        local.setattr("jarvis.app.control.foreground", lambda: 42)
+        actions = []
+        local.setattr(host, "record", lambda: actions.append("record"))
+        for x in (24, 56):
+            QTest.mouseClick(
+                root,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                QPoint(x, 134),
+            )
+        assert actions == ["record", "record"]
+
     for name in ("Commands", "Wellness", "Models", "Settings"):
         host.action(name)
         QTest.qWait(120)
@@ -153,7 +182,7 @@ def test_windows(tmp_path, monkeypatch):
 
 def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
     host.timer.stop()
-    assert pet.property("activity") == "wave"
+    assert pet.property("activity") == "startup"
     first = root.grabWindow()
     QTest.qWait(220)
     assert root.grabWindow() != first
@@ -183,7 +212,7 @@ def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
     host.busy = ""
     host.publish()
     pet.setProperty("demo", True)
-    pet.setProperty("demoIndex", 11)
+    pet.setProperty("demoIndex", 22)
     assert pet.property("activity") == "water"
     pet.setProperty("demo", False)
     host.change("motion", False)

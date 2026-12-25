@@ -15,6 +15,7 @@ class Shortcuts(QAbstractNativeEventFilter):
         for key, name in {
             "J": "summon",
             "F": "Voice",
+            "T": "Dictate",
             "H": "toggle",
             "D": "pause",
         }.items():
@@ -24,7 +25,10 @@ class Shortcuts(QAbstractNativeEventFilter):
     def nativeEventFilter(
         self, eventType: QByteArray | bytes | bytearray | memoryview, message: int, /
     ) -> object:
-        if eventType == b"windows_dispatcher_MSG" and message:
+        if int(message) and eventType in (
+            b"windows_generic_MSG",
+            b"windows_dispatcher_MSG",
+        ):
             msg = wt.MSG.from_address(int(message))
             if msg.message == 0x0312 and msg.wParam in self.registered:
                 action = self.registered[msg.wParam]

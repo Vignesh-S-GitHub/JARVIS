@@ -31,7 +31,7 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
@@ -154,6 +154,8 @@ class Host(QObject):
         self.message = ""
         self.utterance: QTextToSpeech | None = None
         self.mic: QAudioSource | None = None
+        self.dictating = False
+        self.load_samples = 0
         self.buffer = QBuffer(self)
         self.current = 0
         self.failed = False
@@ -226,8 +228,8 @@ class Host(QObject):
             ),
             rects[0],
         )
-        p.x = max(screen.left(), min(p.x, screen.right() - p.size + 1))
-        p.y = max(screen.top(), min(p.y, screen.bottom() - int(p.size * 1.05) - 20))
+        p.x = max(screen.left(), min(p.x, screen.right() - max(100, p.size) + 1))
+        p.y = max(screen.top(), min(p.y, screen.bottom() - int(p.size * 1.05) - 58))
         self.publish()
 
     @Slot(int, int)
@@ -280,6 +282,17 @@ class Host(QObject):
             ),
             job=self.busy,
             recording=self.mic is not None,
+            dictating=self.dictating,
+            charging=bool(battery and battery.power_plugged),
+            low=bool(battery and not battery.power_plugged and battery.percent <= 20),
+            highLoad=self.load_samples >= 3,
+            countdown=any(
+                t["title"] == "Timer finished" and 0 < t["due"] - now <= 10
+                for t in tasks
+            ),
+            loading=self.busy == "Thinking"
+            and bool(self.p.model)
+            and not self.engine.loaded,
             results=[
                 {"name": f.name, "folderName": str(f.parent)} for f in self.results
             ],
@@ -299,7 +312,8 @@ class Host(QObject):
     def tick(self) -> None:
         now = time.time()
         self.idle = inactivity()
-        self.covered = self.p.fullscreen and fullscreen()
+        self.covered = not self.p.top and self.p.fullscreen and fullscreen()
+        self.load_samples = self.load_samples + 1 if psutil.cpu_percent() > 92 else 0
         self.store.tick(now, self.idle)
         if now - self.last_save > 30:
             self.store.save()
@@ -370,6 +384,8 @@ class Host(QObject):
             self.p.model = ""
         self.p = Preferences.model_validate({**self.p.model_dump(), key: value})
         self.store.p = self.p
+        if self.p.top:
+            self.covered = False
         if key in MESSAGES:
             self.store.elapsed[key] = 0
             for t in self.store.pending():
@@ -385,17 +401,29 @@ class Host(QObject):
         now = time.time()
         if name == "Models":
             self.refresh_models()
-        if name == "Voice":
+        if name in ("Voice", "Dictate"):
             if self.mic:
                 self.stop_audio()
-            elif not self.busy:
+            elif self.busy:
+                self.reply.emit("Busy")
+            else:
                 target = control.foreground()
+                if name == "Dictate" and not target:
+                    self.reply.emit("Focus a field")
+                    return
                 self.record()
-                if self.mic and self.p.controls:
-                    self.target = target
+                if self.mic:
+                    self.dictating = name == "Dictate"
+                    if self.dictating or self.p.controls:
+                        self.target = target
+                    self.publish()
             return
         if name == "quit":
-            self.app.quit()
+            if self.p.motion and self.hidden <= now and not self.smoke:
+                self.showPage.emit("Goodbye")
+                QTimer.singleShot(1000, self.app.quit)
+            else:
+                self.app.quit()
             return
         if name == "summon":
             self.action("show")
@@ -562,6 +590,9 @@ class Host(QObject):
             or (job in ("Finding models", "Downloading") and isinstance(result, str))
         )
         self.busy = ""
+        if job == "Transcribing" and self.failed:
+            self.target = 0
+            self.dictating = False
         if self.engine.stop.is_set():
             self.message = "Stopped."
             if job in ("Finding models", "Downloading"):
@@ -622,6 +653,16 @@ class Host(QObject):
 
     def execute_voice(self, text: str) -> None:
         target, self.target = self.target, 0
+        dictate, self.dictating = self.dictating, False
+        text = " ".join(text.split())
+        if not text:
+            self.reply.emit("No speech")
+            return
+        if dictate:
+            # Literal speech never enters the command parser, including words like "click".
+            self.message = control.perform(control.Gesture("type", text), target)
+            self.reply.emit("Typed" if self.message == "Done." else self.message)
+            return
         text = re.sub(
             r"^(?:hey\s+)?jarvis[,.:!]?\s+", "", text.strip(), flags=re.IGNORECASE
         )
@@ -832,6 +873,7 @@ class Host(QObject):
         if self.busy or self.mic:
             return
         self.target = 0
+        self.dictating = False
         self.message = ""
         if self.utterance:
             self.utterance.stop()
@@ -851,6 +893,13 @@ class Host(QObject):
         self.buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         self.mic = QAudioSource(device, fmt, self)
         self.mic.start(self.buffer)
+        if self.mic.error() != QAudio.Error.NoError:
+            self.mic.deleteLater()
+            self.mic = None
+            self.buffer.close()
+            self.reply.emit("Mic blocked")
+            self.publish()
+            return
         self.limit.start(30000)
         self.publish()
 

@@ -26,9 +26,16 @@ Enable **Settings → Voice & privacy → Voice mouse and keyboard control**. Fo
 
 Only recognized input commands can drive the desktop. No model output runs as code. Unmatched requests can still go to the configured chat model. Desktop input is disabled by default and Windows may block it for elevated applications.
 
+## Floating controls
+
+- The microphone starts a command, just like **Ctrl+Alt+F**. Speak and press the same button or shortcut again to run it.
+- The keyboard starts literal dictation, just like **Ctrl+Alt+T**. First click a text field in another app. Press once to record and again to insert the transcript. Dictation types spoken words including command names. This explicit action works independently of the optional voice mouse and keyboard switch. Keep the same window active until insertion finishes.
+- The three dots open quick actions. Use the tray to restore the robot if you deliberately hide it or enable click-through.
+- **Always on top** takes priority over fullscreen hiding. Minimizing or closing the dashboard leaves the floating controls available. Exclusive fullscreen and protected Windows desktops can prevent overlays.
+
 ## Desktop pet
 
-JARVIS draws its eyes, visor, jointed armor, hands and boots in Qt Quick. The PNG is only the tray/window icon. Click **Settings → Preview moves** to see a short sequence of gestures. Toggling **Pet animations** off freezes the motion while keeping state changes visible.
+JARVIS draws its eyes, visor, jointed armor, hands and boots in Qt Quick. The PNG is only the tray/window icon. Use **Settings → Pet animations** to select a move, replay it or play all 40 moves and six extra reactions. Toggling **Pet animations** off freezes the motion while keeping state changes visible.
 
 - Move the pointer back and forth across the helmet without pressing to get a heart reaction. Click the sidebar robot to dance.
 - Drag the robot to fire its jets and release to land. Lock position prevents movement. Enable **Short walks when idle** to let it take a few steps and return. A hover interrupts its walk.

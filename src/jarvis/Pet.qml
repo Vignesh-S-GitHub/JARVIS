@@ -15,8 +15,10 @@ Canvas {
     property bool roaming: false
     property bool demo: false
     property int demoIndex: 0
-    readonly property var tour: ["wave", "curious", "pet", "walk", "drag", "land", "listen", "think", "speak", "search", "download", "water", "stretch", "focus", "dance", "sleep", "celebrate"]
-    property string reaction: "wave"
+    readonly property var tour: Robot.clips.map(clip => clip[0])
+    readonly property var labels: Robot.catalog
+    property bool single: false
+    property string reaction: "startup"
     property string idleAction: ""
     readonly property bool motion: !!stateData.motion
     property string activity: {
@@ -24,25 +26,16 @@ Canvas {
             return "drag";
         if (stateData.recording)
             return "listen";
-        if (stateData.active && !stateData.quiet) {
-            if (/water/i.test(reminder))
-                return "water";
-            if (/focus complete/i.test(reminder))
-                return "celebrate";
-            if (/break|stretch|eye/i.test(reminder))
-                return "stretch";
-            return "reminder";
-        }
+        if (reaction === "exit")
+            return "exit";
+        if (stateData.active && !stateData.quiet)
+            return Robot.notice(reminder);
         if (demo)
             return tour[demoIndex];
         if (reaction === "pet" || reaction === "land")
             return reaction;
-        if (stateData.job === "Downloading")
-            return "download";
-        if (stateData.job === "Searching" || stateData.job === "Finding models")
-            return "search";
         if (stateData.job)
-            return "think";
+            return Robot.job(stateData);
         if (stateData.speaking)
             return "speak";
         if (stateData.sleeping && !hovered)
@@ -51,11 +44,17 @@ Canvas {
             return reaction;
         if (hovered)
             return "curious";
+        if (stateData.quiet)
+            return "quiet";
         if (stateData.focus)
             return "focus";
         if (roaming)
             return "walk";
-        return idleAction || "idle";
+        if (idleAction)
+            return idleAction;
+        if (Math.abs(nearby.x) > .75)
+            return nearby.x < 0 ? "left" : "right";
+        return "idle";
     }
     property real clock: 0
     property real entered: 0
@@ -89,8 +88,20 @@ Canvas {
         }
     }
     function toggleDemo() {
-        demoIndex = 0;
-        demo = !demo;
+        if (demo)
+            demo = false;
+        else
+            preview(0, false);
+    }
+    function preview(index, one) {
+        demoIndex = index;
+        single = one;
+        demo = true;
+        entered = clock;
+        previewTimer.restart();
+    }
+    onDemoChanged: {
+        if (!demo) previewTimer.stop();
     }
     onActivityChanged: {
         entered = clock;
@@ -125,11 +136,13 @@ Canvas {
         onTriggered: pet.reaction = ""
     }
     Timer {
-        interval: 1650
-        running: pet.demo && pet.playing
+        id: previewTimer
+        interval: Math.round(Robot.clips[pet.demoIndex][2] * 1000 / 24)
+        running: false
         repeat: true
         onTriggered: {
-            if (pet.demoIndex + 1 >= pet.tour.length)
+            if (pet.activity !== pet.tour[pet.demoIndex]) return;
+            if (!pet.demo || pet.single || pet.demoIndex + 1 >= pet.tour.length)
                 pet.demo = false;
             else
                 pet.demoIndex++;
@@ -138,9 +151,9 @@ Canvas {
     Timer {
         interval: 5200
         repeat: true
-        running: pet.playing && pet.motion && pet.activity === "idle" && objectName === "companion"
+        running: pet.playing && pet.motion && !pet.demo && ["idle","left","right"].includes(pet.activity) && objectName === "companion"
         onTriggered: {
-            let actions = ["stretch", "dance", "think", "fly", "curious", "wave"];
+            let actions = ["stretch", "dance", "think", "takeoff", "curious", "wave", "read", "blink", "look", "wait", "celebrate"];
             pet.idleAction = actions[pet.trick++ % actions.length];
             clearTrick.restart();
             interval = 6500 + Math.floor(Math.random() * 7000);
@@ -149,7 +162,13 @@ Canvas {
     Timer {
         id: clearTrick
         interval: 1900
-        onTriggered: pet.idleAction = ""
+        onTriggered: {
+            if (pet.idleAction === "takeoff" || pet.idleAction === "fly") {
+                pet.idleAction = pet.idleAction === "takeoff" ? "fly" : "land";
+                restart();
+            } else
+                pet.idleAction = "";
+        }
     }
     Timer {
         interval: 110
