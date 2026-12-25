@@ -9,6 +9,8 @@ from ctypes import wintypes as wt
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
+
 
 def youtube_active(window: int) -> bool:
     if not window:
@@ -54,6 +56,15 @@ def browser_action(command: str, youtube: bool = False) -> tuple[str, str] | Non
     )
     text = re.sub(
         r"^(?:open |go to |search for )?you ?tube[,. ]+(?:and )?(?:then )?search (?:for |on )?",
+        "search youtube for ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"\b(?:in|using) (?:the )?search bar[, ]+", "", text, flags=re.IGNORECASE
+    )
+    text = re.sub(
+        r"^(?:open )?you ?tube[, ]+(?:and )?(?:then )?search (?:for |on )?",
         "search youtube for ",
         text,
         flags=re.IGNORECASE,
@@ -116,3 +127,69 @@ def launch(url: str) -> str:
     if webbrowser.open_new_tab(url):
         return "default browser"
     raise OSError("Browser unavailable")
+
+
+def channel_request(text: str, recent: str = "") -> tuple[str, bool] | None:
+    """Resolve an explicit channel or a follow-up about the previous channel."""
+    phrase = re.sub(r"[,?!]+", " ", text.lower())
+    phrase = re.sub(r"\b(?:in|using) (?:the )?search bar\b", "", phrase)
+    phrase = re.sub(r"\b(?:mr\.? beast)\b", "mrbeast", phrase)
+    phrase = " ".join(phrase.split()).strip(". ")
+    play = bool(re.search(r"\b(?:play|watch|see|show)\b.*\b(?:video|upload)\b", phrase))
+    if not (recent or re.search(r"\byou ?tube\b|\bchannel\b", phrase)):
+        return None
+    if not re.match(
+        r"^(?:open|go to|search|find|show|play|watch|i want|youtube)\b", phrase
+    ):
+        return None
+    handle = re.search(
+        r"(?:search (?:for |on )?|find |open |go to |by |from |on |for )(?:the )?@?([\w.-]{2,30})(?:'s)? (?:youtube )?channel\b",
+        phrase,
+        re.ASCII,
+    )
+    if not handle:
+        handle = re.search(r"@([\w.-]{2,30})\b", phrase, re.ASCII)
+    if not handle and play:
+        handle = re.search(
+            r"(?:video|upload) (?:by|from|on) @?([\w.-]{2,30})\b", phrase, re.ASCII
+        )
+    name = handle[1] if handle else ""
+    if name in {"this", "that", "the", "his", "their", "its", "her", "youtube"}:
+        name = ""
+    if (
+        not name
+        and recent
+        and (play or re.search(r"(?:that|this|the) channel", phrase))
+    ):
+        name = recent
+    if not re.fullmatch(r"[a-z0-9_][a-z0-9_.-]{0,28}[a-z0-9_]", name):
+        return None
+    return name, play
+
+
+def videos_url(handle: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,28}[a-zA-Z0-9_]", handle):
+        raise ValueError
+    return f"https://www.youtube.com/@{handle}/videos"
+
+
+def first_video(handle: str) -> str:
+    """Use the first regular watch link. Never follow links supplied by the page."""
+    fallback = videos_url(handle)
+    try:
+        with httpx.stream(
+            "GET", fallback, timeout=8, trust_env=False, follow_redirects=False
+        ) as response:
+            response.raise_for_status()
+            page = bytearray()
+            for chunk in response.iter_bytes(65536):
+                page.extend(chunk)
+                if len(page) > 4 * 1024 * 1024:
+                    break
+            if f"/@{handle.lower()}".encode() in page.lower():
+                match = re.search(rb'"/watch\?v=([a-zA-Z0-9_-]{11})(?:["&\\])', page)
+                if match:
+                    return "https://www.youtube.com/watch?v=" + match[1].decode("ascii")
+    except httpx.HTTPError:
+        return fallback
+    return fallback

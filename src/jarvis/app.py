@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
-from . import agent, browser, control, hub
+from . import agent, browser, control, hub, notepad
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
 from .voice import Engine
 from .windows import Shortcuts
@@ -151,6 +151,8 @@ class Host(QObject):
         self.suggestion = agent.suggestion()
         self.model_status = ""
         self.youtube_until = 0.0
+        self.channel = ""
+        self.editor_target = (0, 0)
         self.confirming = False
         self.busy = ""
         self.results: list[Path] = []
@@ -398,8 +400,7 @@ class Host(QObject):
                 self.record()
                 if self.mic:
                     self.dictating = name == "Dictate"
-                    if self.dictating or self.p.controls:
-                        self.target = target
+                    self.target = target
                     self.publish()
             return
         if name == "quit":
@@ -558,7 +559,62 @@ class Host(QObject):
 
         self.start("Downloading", install)
 
-    def plan(self, text: str) -> None:
+    def write_note(self, draft: notepad.Draft, target: int) -> None:
+        focus = notepad.editor(target)
+        if not focus:
+            self.respond("Focus the Notepad document and try again.")
+            return
+        self.editor_target = (target, focus)
+        if draft.generate:
+            self.plan(draft.text, True)
+        else:
+            self.review_note(draft.text)
+
+    def review_note(self, text: str) -> None:
+        target, focus = self.editor_target
+        self.editor_target = (0, 0)
+        text = text.replace("\r\n", "\n")
+        if not notepad.safe_text(text):
+            self.respond("No usable text. Try a shorter request.")
+            return
+        if not focus or notepad.editor(target) != focus:
+            self.respond("Notepad focus changed. Nothing typed.")
+            return
+        if not self.approve(
+            "Insert into Notepad? Selected text may be replaced. Nothing will be saved or run.\n\n"
+            + text
+        ):
+            self.respond("Cancelled")
+            return
+
+        def insert() -> None:
+            if notepad.editor(target) != focus:
+                self.respond("Notepad focus changed. Nothing typed.")
+                return
+            self.respond(
+                control.perform(
+                    control.Gesture("type", text.replace("\n", "\r")), target
+                )
+            )
+
+        QTimer.singleShot(180, insert)
+
+    def open_channel(self, url: str) -> None:
+        try:
+            browser.launch(url)
+            self.youtube_until = time.monotonic() + 120
+            self.respond(
+                "Opening video" if "/watch?" in url else "Opening channel videos"
+            )
+        except OSError:
+            self.respond("Could not open the browser.")
+
+    def plan(self, text: str, draft: bool = False) -> None:
+        job = "Drafting" if draft else "Planning"
+
+        def result(raw: str) -> str:
+            return raw if draft else agent.validate(raw)
+
         if self.p.use_api:
             provider, model, key = self.p.provider, self.p.api_model, self.secret
             if not key or provider not in agent.PROVIDERS:
@@ -570,14 +626,14 @@ class Host(QObject):
                 self.respond("Cancelled")
                 return
             self.start(
-                "Planning",
-                lambda: agent.validate(agent.remote(provider, model, key, text)),
+                job,
+                lambda: result(agent.remote(provider, model, key, text, draft)),
             )
         elif self.p.model and Path(self.p.model) in hub.local_models(self.models):
             path = Path(self.p.model)
             self.start(
-                "Planning",
-                lambda: agent.validate(agent.local(path, text, self.engine.stop)),
+                job,
+                lambda: result(agent.local(path, text, self.engine.stop, draft)),
             )
         else:
             self.respond("Unknown action. Choose a model in Model Manager.")
@@ -614,6 +670,12 @@ class Host(QObject):
                 )
         elif self.engine.stop.is_set():
             self.reply.emit("Stopped")
+        elif job == "Drafting":
+            self.review_note(result if isinstance(result, str) else "")
+        elif job == "Finding video":
+            self.open_channel(
+                result if isinstance(result, str) else browser.videos_url(self.channel)
+            )
         elif job == "Planning":
             if not isinstance(result, str) or not result:
                 self.respond("No supported action. Check your model or rephrase.")
@@ -668,6 +730,14 @@ class Host(QObject):
         text = agent.normalize(text)
         if agent.UNSAFE.search(text):
             self.respond("Restricted action. Nothing was run.")
+            return
+        draft = notepad.parse(text)
+        if draft and (
+            not text.lower().startswith("type ")
+            or re.search(r"\bnote ?pad\b", text, re.IGNORECASE)
+            or notepad.editor(target)
+        ):
+            self.write_note(draft, target)
             return
         gesture = control.parse(text)
         if gesture:
@@ -786,6 +856,17 @@ class Host(QObject):
             return
         now = time.time()
         cmd = text.lower().rstrip(".?!")
+        if allow_model:
+            recent = self.channel if time.monotonic() < self.youtube_until else ""
+            channel = browser.channel_request(text, recent)
+            if channel:
+                handle, play = channel
+                self.channel = handle
+                if play:
+                    self.start("Finding video", lambda: browser.first_video(handle))
+                else:
+                    self.open_channel(browser.videos_url(handle))
+                return
         web = (
             browser.browser_action(
                 text,
@@ -801,6 +882,7 @@ class Host(QObject):
         if web:
             url, label = web
             try:
+                self.channel = ""
                 opened = browser.launch(url)
                 self.youtube_until = (
                     time.monotonic() + 120
@@ -969,9 +1051,12 @@ class Host(QObject):
 
 
 def run(home: Path, smoke: bool = False) -> int:
+    ct.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+        "Jarvis.Desktop.Assistant"
+    )
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setWindowIcon(QIcon(str(HERE / "buddy.png")))
+    app.setWindowIcon(QIcon(str(HERE / "jarvis.ico")))
     app.setApplicationName("JARVIS")
     home.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(home / "instance.lock"))

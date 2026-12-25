@@ -121,7 +121,13 @@ PROMPT = (
 )
 
 
-def local(model: Path, text: str, stop: threading.Event) -> str:
+DRAFT_PROMPT = (
+    "Write only the requested short text or source code as plain text for Notepad. "
+    "No tools, no Markdown fences or explanations. Keep it under 1000 characters."
+)
+
+
+def local(model: Path, text: str, stop: threading.Event, draft: bool = False) -> str:
     exe = RUNTIME / "llama.cpp" / "llama-cli.exe"
     if not model.is_file() or model.is_symlink() or model.suffix.lower() != ".gguf":
         raise ValueError
@@ -142,11 +148,11 @@ def local(model: Path, text: str, stop: threading.Event) -> str:
         "-c",
         "2048",
         "-n",
-        "96",
+        "384" if draft else "96",
         "--temp",
         "0",
         "-p",
-        PROMPT + " Request: " + text,
+        (DRAFT_PROMPT if draft else PROMPT) + " Request: " + text,
     ]
     with subprocess.Popen(
         args,
@@ -164,6 +170,11 @@ def local(model: Path, text: str, stop: threading.Event) -> str:
                     output, _ = proc.communicate(timeout=0.5)
                     if proc.returncode:
                         raise ValueError
+                    if draft:
+                        body = output.decode().partition(
+                            "> " + DRAFT_PROMPT + " Request: " + text
+                        )[2]
+                        return body.partition("[ Prompt:")[0].strip()
                     lines = [
                         line.strip()
                         for line in output.decode().splitlines()
@@ -180,7 +191,7 @@ def local(model: Path, text: str, stop: threading.Event) -> str:
                 proc.kill()
 
 
-def remote(provider: str, model: str, key: str, text: str) -> str:
+def remote(provider: str, model: str, key: str, text: str, draft: bool = False) -> str:
     with httpx.Client(timeout=20, trust_env=False, follow_redirects=False) as client:
         response = client.post(
             PROVIDERS[provider],
@@ -188,7 +199,7 @@ def remote(provider: str, model: str, key: str, text: str) -> str:
             json={
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": PROMPT},
+                    {"role": "system", "content": DRAFT_PROMPT if draft else PROMPT},
                     {"role": "user", "content": text},
                 ],
             },

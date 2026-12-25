@@ -10,6 +10,12 @@ A Windows desktop companion for quick actions and wellness reminders. Commands u
 - Try “Open Chrome”, “Open Chrome and search for YouTube”, “Search YouTube for piano lessons”, “Find report”, “Open result one”, “Timer 5 minutes” or “Remind me to stretch in 20 minutes”.
 - Browser actions prefer Chrome and fall back to the default browser. Web queries go to Google or YouTube. File searches use the selected folder or Desktop, Documents and Downloads. Enable mouse and keyboard commands in Settings. Review input and dictation before confirming. For a click or scroll, keep the pointer still and approve using the keyboard.
 
+## Follow-up commands
+
+- Say “Open YouTube and search for MrBeast channel”, then “Play the latest video”. Or say “Open YouTube, search for MrBeast channel and play a full video”. Use an exact YouTube handle for best results. JARVIS remembers the handle for two minutes. It checks the public Videos page for the first regular watch link and falls back to the Videos tab if no link is available. Playback depends on browser autoplay and account restrictions.
+- Say “Open Notepad”. With the document focused, use Ctrl+Alt+F and say “Write the word hello” or “Write Python code for Hello World”. Short literal input and this example work without a model. For other drafts, such as “Write a Python function to add two numbers”, select a model first. JARVIS previews the proposed text and checks the window and editor again before typing. Selected text can be replaced if you approve. JARVIS never runs or saves the draft. Use Ctrl+Alt+T for literal dictation.
+- Windows uses jarvis.ico for the executable, taskbar, and tray. The vector artwork is in src/jarvis/jarvis.svg. The desktop robot uses separate artwork.
+
 ## Model Manager
 
 Direct commands work without a language model. Try “Can you launch VS Code?”, “Open a new tab”, “Open Chrome and search YouTube”, then “Search on A2D”. JARVIS opens search URLs in the browser. It uses the active window title to recognize YouTube and remembers a recent YouTube action for two minutes. Say “search Google for …” to choose Google explicitly.
