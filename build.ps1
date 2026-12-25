@@ -4,7 +4,7 @@ if ($LASTEXITCODE) {throw 'Sync failed'}
 $destination = if (Get-Process Jarvis -ErrorAction SilentlyContinue) { 'dist/preview' } else { 'dist' }
 $package = Join-Path $destination 'Jarvis'
 if (Get-Process Jarvis -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq [IO.Path]::GetFullPath((Join-Path $package 'Jarvis.exe')) }) { throw 'Close the preview before rebuilding it.' }
-uv run --locked pyinstaller --distpath $destination --noconfirm --windowed --onedir --name Jarvis --paths src --add-data 'src/jarvis/Main.qml:jarvis' --add-data 'src/jarvis/Pet.qml:jarvis' --add-data 'src/jarvis/Robot.js:jarvis' --add-data 'src/jarvis/buddy.png:jarvis' --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtQuick --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineQuick run.py
+uv run --locked pyinstaller --distpath $destination --noconfirm --windowed --onedir --name Jarvis --paths src --add-data 'src/jarvis/Main.qml:jarvis' --add-data 'src/jarvis/Pet.qml:jarvis' --add-data 'src/jarvis/Robot.js:jarvis' --add-data 'src/jarvis/buddy.png:jarvis' --add-data 'src/jarvis/armor.png:jarvis' --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtQuick --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineQuick run.py
 if ($LASTEXITCODE) {throw 'Build failed'}
 foreach ($folder in 'llama.cpp','whisper.cpp\Release') {
     $target="$package\runtime\$folder"

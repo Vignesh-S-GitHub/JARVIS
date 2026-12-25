@@ -31,7 +31,7 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import QCursor, QIcon
-from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSource, QMediaDevices
+from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices, QtAudio
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
@@ -893,20 +893,28 @@ class Host(QObject):
         self.buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         self.mic = QAudioSource(device, fmt, self)
         self.mic.start(self.buffer)
-        if self.mic.error() != QAudio.Error.NoError:
-            self.mic.deleteLater()
-            self.mic = None
-            self.buffer.close()
-            self.reply.emit("Mic blocked")
-            self.publish()
+        error = self.mic.error()
+        if error != QtAudio.Error.NoError:
+            self._release_mic()
+            self._audio_error(error)
             return
         self.limit.start(30000)
         self.publish()
 
-    @Slot()
-    def stop_audio(self) -> None:
+    def _audio_error(self, error: QtAudio.Error) -> None:
+        self.target = 0
+        self.dictating = False
+        self.message = (
+            "Could not open the microphone. Check the default Windows input device and desktop app microphone permissions."
+            if error == QtAudio.Error.OpenError
+            else "Microphone input stopped. Reconnect the device or choose another Windows input and retry."
+        )
+        self.reply.emit(self.message)
+        self.publish()
+
+    def _release_mic(self) -> bytes:
         if not self.mic:
-            return
+            return b""
         self.limit.stop()
         self.mic.stop()
         self.mic.deleteLater()
@@ -914,6 +922,18 @@ class Host(QObject):
         self.buffer.close()
         audio = bytes(self.buffer.data().data())
         self.buffer.setData(b"")
+        return audio
+
+    @Slot()
+    def stop_audio(self) -> None:
+        if not self.mic:
+            return
+        error = self.mic.error()
+        # Stop before copying so the audio backend can finish its last write.
+        audio = self._release_mic()
+        if error != QtAudio.Error.NoError:
+            self._audio_error(error)
+            return
         if len(audio) > 4000:
             self.start(
                 "Transcribing", lambda: self.engine.transcribe(self.p.whisper, audio)

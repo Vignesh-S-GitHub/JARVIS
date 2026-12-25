@@ -3,6 +3,10 @@ import "Robot.js" as Robot
 
 Canvas {
     id: pet
+    smooth: true
+    readonly property url armor: Qt.resolvedUrl("armor.png")
+    Component.onCompleted: loadImage(armor)
+    onImageLoaded: requestPaint()
     objectName: "companion"
     required property var stateData
     required property bool playing
@@ -217,6 +221,6 @@ Canvas {
         c.reset();
         c.clearRect(0, 0, canvasSize.width, canvasSize.height);
         c.scale(canvasSize.width / 200, canvasSize.height / 210);
-        Robot.draw(c, joints, activity, time, age, blinking, demo ? 65 : percent);
+        Robot.draw(c, joints, activity, time, age, blinking, demo ? 65 : percent, isImageLoaded(armor) ? armor : null);
     }
 }

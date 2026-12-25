@@ -35,7 +35,7 @@ Only recognized input commands can drive the desktop. No model output runs as co
 
 ## Desktop pet
 
-JARVIS draws its eyes, visor, jointed armor, hands and boots in Qt Quick. The PNG is only the tray/window icon. Use **Settings → Pet animations** to select a move, replay it or play all 40 moves and six extra reactions. Toggling **Pet animations** off freezes the motion while keeping state changes visible.
+The Qt Quick renderer uses the supplied `armor.png` for the jointed helmet, chest and limbs. It draws the animated face and gestures separately. Keep the original image dimensions and layout because the artwork is mapped by pixel coordinates. The tray uses `buddy.png`. Use **Settings → Pet animations** to select a move, replay it or play all 40 moves and six extra reactions. Toggling **Pet animations** off freezes the motion while keeping state changes visible.
 
 - Move the pointer back and forth across the helmet without pressing to get a heart reaction. Click the sidebar robot to dance.
 - Drag the robot to fire its jets and release to land. Lock position prevents movement. Enable **Short walks when idle** to let it take a few steps and return. A hover interrupts its walk.

@@ -275,10 +275,11 @@ function leg(c,p,side,t) {
 }
 
 function hand(c,open) {
-    box(c,-10,-6,20,16,6,metal(c,steel,-6,16),ink)
+    oval(c,0,1,9.5,9,metal(c,steel,-7,16),ink,1.3)
     for(let i=-1;i<=1;i++){
         c.save();c.translate(i*6,5);c.rotate(-open*i*0.28)
-        box(c,-3,0,6,5+open*7,3,metal(c,steel,0,10),ink)
+        box(c,-2.7,0,5.4,5+open*7,2.7,metal(c,steel,0,11),"#110e21")
+        curve(c,-1,4,0,5,1,4,"#838496",.8)
         c.restore()
     }
     oval(c,-9,1,4,6,metal(c,steel,-5,12),ink)
@@ -298,6 +299,11 @@ function arm(c,p,side,mode,t) {
     box(c,-11,1,22,18,6,metal(c,red,1,18),ink)
     box(c,-11,12,22,6,3,metal(c,gold,12,6),ink)
     c.translate(0,22)
+    wrist(c,p,side,mode,t,shoulder,elbow)
+    c.restore()
+}
+
+function wrist(c,p,side,mode,t,shoulder,elbow) {
     if(mode==="water" && side===-1) {
         c.rotate(side*(shoulder+elbow)-0.2)
         box(c,-13,-23,26,38,8,"#308cd9","#082652")
@@ -316,7 +322,6 @@ function arm(c,p,side,mode,t) {
         c.scale(side,1)
         hand(c,side<0 && mode==="wave"?0:p.palm)
     }
-    c.restore()
 }
 
 function torso(c,color,t) {
@@ -335,34 +340,174 @@ function torso(c,color,t) {
     oval(c,100,128,7,7,"#a5ffff")
     oval(c,100,128,4+Math.sin(t*5),4+Math.sin(t*5),"white")
 }
-function face(c,p,mode,t,blink,color) {
+// Each limb is drawn in its own joint frame. The offsets undo the
+// reference pose so the same shoulder and knee angles drive all moves.
+function armorLeg(c,image,p,side,t) {
+    const hip=side<0?p.hipL:p.hipR, knee=side<0?p.kneeL:p.kneeR
+    c.save()
+    c.translate(100+side*13,148)
+    c.rotate(-side*hip)
+    box(c,-9,-6,18,26,7,metal(c,steel,-6,26),ink)
+    c.translate(0,14)
+    c.rotate(-side*knee)
+    c.save()
+    c.scale(-side*.19,.19)
+    c.translate(-506,-934)
+    c.beginPath()
+    c.moveTo(448,960);c.quadraticCurveTo(451,898,508,904)
+    c.quadraticCurveTo(555,908,565,963);c.lineTo(562,1001)
+    c.lineTo(451,1000);c.closePath();c.clip()
+    c.drawImage(image,445,898,125,108,445,898,125,108)
+    c.restore()
+    c.translate(0,18)
+    c.rotate(side*(hip+knee)*.85)
+    if(p.jets>.04) {
+        const flame=p.jets*(16+Math.sin(24*t+side)*4)
+        oval(c,0,8+flame*.42,9,flame*.75,"#19eaff42")
+        polygon(c,[-7,5,0,9+flame,7,5],cyan)
+        polygon(c,[-4,5,0,6+flame*.8,4,5],"#efffff")
+    }
+    c.scale(-side*.19,.19)
+    c.translate(-499,-1046)
+    c.beginPath();c.moveTo(402,1085)
+    c.bezierCurveTo(402,1001,436,974,493,970)
+    c.bezierCurveTo(563,966,577,1005,575,1080)
+    c.quadraticCurveTo(511,1106,402,1085);c.closePath();c.clip()
+    c.drawImage(image,396,963,190,140,396,963,190,140)
+    c.restore()
+}
+
+function armorChest(c,image,t) {
+    c.save();c.translate(100,126);c.scale(.19,.19);c.translate(-596,-742)
+    c.beginPath()
+    c.moveTo(469,648); c.lineTo(722,648); c.lineTo(737,776)
+    c.lineTo(724,871);c.lineTo(690,852);c.lineTo(620,898)
+    c.lineTo(562,898);c.lineTo(495,850);c.lineTo(457,867)
+    c.lineTo(448,779);c.closePath();c.clip()
+    c.drawImage(image,444,645,298,260,444,645,298,260)
+    oval(c,602,742,37+Math.sin(5*t)*5,37+Math.sin(5*t)*5,"#acffff75")
+    polygon(c,[575,742,588,719,616,719,629,742,616,765,588,765],"#feffff")
+    c.restore()
+}
+
+function armorArm(c,image,p,side,mode,t) {
+    const shoulder=side<0?p.left:p.right, elbow=side<0?p.elbowL:p.elbowR
+    c.save();c.translate(100+side*29,120)
+    c.rotate(-side*shoulder)
+    box(c,-7,-1,14,25,6,metal(c,steel,0,20),ink)
+    c.save();c.rotate(side*.38);c.scale(-side*.19,.19);c.translate(-436,-711)
+    c.beginPath();c.moveTo(383,726)
+    c.bezierCurveTo(382,674,443,634,476,689)
+    c.quadraticCurveTo(489,717,467,759)
+    c.quadraticCurveTo(406,756,383,726);c.closePath();c.clip()
+    c.drawImage(image,380,656,110,110,380,656,110,110)
+    c.restore()
+    c.translate(0,19);c.rotate(-side*elbow)
+    oval(c,0,0,8,8,metal(c,steel,-8,16),ink)
+    c.save();c.rotate(side*.04);c.scale(-side*.19,.19);c.translate(-394,-808)
+    c.beginPath();c.moveTo(358,776)
+    c.quadraticCurveTo(390,782,443,809)
+    c.lineTo(433,875)
+    const prop=(side<0 && mode==="water") || (side>0 && mode==="search")
+    const closed=!prop && (p.palm<.4 || (side<0 && mode==="wave"))
+    if(closed) {
+        c.bezierCurveTo(459,942,382,984,333,925)
+        c.lineTo(329,869)
+    } else c.lineTo(328,875)
+    c.quadraticCurveTo(322,808,358,776);c.closePath();c.clip()
+    c.drawImage(image,320,770,136,190,320,770,136,190)
+    c.restore()
+    c.translate(0,19)
+    if(!closed) wrist(c,p,side,mode,t,shoulder,elbow)
+    c.restore()
+}
+
+// Coordinates here are in the 1199 x 1312 reference. Use the shell as
+// a rigid part, with an independent glass display for gaze and speech.
+function helmet(c,image) {
+    c.save()
+    c.scale(.19,.19)
+    c.translate(-593,-410)
+    c.beginPath()
+    c.moveTo(515,170)
+    c.bezierCurveTo(518,153,660,150,682,167)
+    c.lineTo(688,175)
+    c.bezierCurveTo(780,194,845,269,868,338)
+    c.quadraticCurveTo(884,336,888,359)
+    c.bezierCurveTo(945,378,948,526,880,559)
+    c.quadraticCurveTo(871,578,854,567)
+    c.bezierCurveTo(829,636,725,665,590,663)
+    c.bezierCurveTo(449,662,357,638,325,568)
+    c.quadraticCurveTo(305,574,300,558)
+    c.bezierCurveTo(235,542,233,389,291,354)
+    c.lineTo(301,349)
+    c.quadraticCurveTo(307,325,324,326)
+    c.bezierCurveTo(344,256,441,180,504,174)
+    c.closePath()
+    c.clip()
+    c.drawImage(image,245,150,690,518,245,150,690,518)
+    // Retain the original rim lighting and two highlights along the glass.
+    c.beginPath()
+    c.moveTo(597,283)
+    c.bezierCurveTo(740,281,825,322,825,461)
+    c.bezierCurveTo(825,578,752,622,597,622)
+    c.bezierCurveTo(443,622,371,573,371,456)
+    c.bezierCurveTo(371,331,456,282,597,283)
+    let glass=c.createRadialGradient(595,444,50,595,438,260)
+    glass.addColorStop(0,"#030c21")
+    glass.addColorStop(.57,"#08122b")
+    glass.addColorStop(.9,"#172039")
+    glass.addColorStop(1,"#314670")
+    finish(c,glass)
+    c.beginPath()
+    c.moveTo(396,392);c.lineTo(395,324);c.lineTo(524,281)
+    c.lineTo(530,311);c.lineTo(452,344);c.lineTo(425,383);c.closePath()
+    c.clip()
+    c.drawImage(image,390,280,144,116,390,280,144,116)
+    c.restore()
+}
+
+function face(c,p,mode,t,blink,color,image) {
     c.save()
     c.translate(100+p.gaze*1.3,62+p.neck)
     c.rotate(p.tilt*Math.PI/180)
-    c.scale(.94,.94)
-    for(let side of [-1,1]){
-        oval(c,side*49,2,13,22,metal(c,red,-20,44),ink)
-        oval(c,side*55,1,9,18,metal(c,gold,-18,38),ink)
-        curve(c,side*58,-11,side*62,-5,side*61,2,"#fff7c8",2)
-        if(mode==="focus") {
-            box(c,side*59-6,-15,12,32,6,metal(c,steel,-15,32),ink)
-            box(c,side*59-2,-8,4,15,2,cyan)
+    if(image){
+        helmet(c,image)
+        if(mode==="focus"){
+            for(let side of [-1,1]){
+                box(c,side*61-6,-10,12,32,6,metal(c,steel,-10,32),ink)
+                box(c,side*61-2,-3,4,15,2,cyan)
+            }
         }
+        c.translate(2,11)
+    }else{
+        c.scale(.94,.94)
+        for(let side of [-1,1]){
+            oval(c,side*49,2,13,22,metal(c,red,-20,44),ink)
+            oval(c,side*55,1,9,18,metal(c,gold,-18,38),ink)
+            curve(c,side*58,-11,side*62,-5,side*61,2,"#fff7c8",2)
+            if(mode==="focus") {
+                box(c,side*59-6,-15,12,32,6,metal(c,steel,-15,32),ink)
+                box(c,side*59-2,-8,4,15,2,cyan)
+            }
+        }
+        // Nested rounded squares keep a straight rim along all four sides.
+        box(c,-54,-53,108,106,26,metal(c,red,-53,106),ink)
+        box(c,-51,-50,102,100,23,null,"#ff7169")
+        for(let side of [-1,1]) {
+            c.save(); c.scale(side,1)
+            curve(c,15,-48,34,-48,37,-46,"#ffe2c7",2.1)
+            curve(c,37,-46,46,-42,48,-32,"#ffb599",2.1)
+            curve(c,29,47,44,47,48,32,"#820d24",2.2)
+            c.restore()
+        }
+        polygon(c,[-12,-53,12,-53,8,-43,-8,-43],metal(c,gold,-53,10),"#851523")
+        c.translate(p.gaze*1.2,2+p.pitch)
+        box(c,-45,-44,90,88,19,metal(c,["#66071b","#410b1d","#72172a","#ff816a"],-44,88),ink)
+        box(c,-42,-41,84,82,16,metal(c,["#3e567a","#14213f","#061229","#19345a"],-41,82),"#130f21")
+        curve(c,-38,-23,-38,-37,-24,-37,"#92b5cb",2.2)
+        curve(c,24,37,38,37,38,23,"#365779",1.8)
     }
-    oval(c,0,0,55,54,metal(c,red,-54,108),ink,2.4)
-    oval(c,0,0,52,51,null,"#ff7266",1.2)
-    for(let side of [-1,1]) {
-        c.save(); c.scale(side,1)
-        curve(c,15,-48,33,-42,42,-28,"#ffccae",2.1)
-        curve(c,26,42,39,35,45,23,"#780c20",2.2)
-        c.restore()
-    }
-    polygon(c,[-12,-52,0,-54,12,-52,8,-43,-8,-43],metal(c,gold,-54,12),"#851523")
-    c.translate(p.gaze*1.2,2+p.pitch)
-    oval(c,0,0,45,45,metal(c,["#66071b","#410b1d","#72172a","#ff816a"],-45,90),ink)
-    oval(c,0,0,42,42,metal(c,["#3e567a","#14213f","#061229","#19345a"],-42,84),"#130f21")
-    curve(c,-34,-16,-28,-31,-13,-35,"#92b5cb",2.2)
-    curve(c,16,35,29,29,34,17,"#365779",1.8)
     c.translate(3*p.gaze,3*p.pitch)
     blink = blink || mode==="eyes" || mode==="quiet" || mode==="yawn" ||
         (mode==="blink" && Math.sin(t*13)>.4)
@@ -376,12 +521,13 @@ function face(c,p,mode,t,blink,color) {
             if(mode==="pet")oval(c,side*32,11,7,3,"#ff7499")
         }else{
             const h=mode==="focus"?7:mode==="curious" && side===1?14:11
-            oval(c,x,-2,13,h+3,"#0cdfff35")
-            oval(c,x,-2,11,h,"#107fa7",color,2.6)
-            oval(c,x+2*p.gaze,-2+2*p.pitch,7.9,h*0.78,"#03142f")
-            oval(c,x-2+p.gaze,-5+p.pitch,3,3,"white")
-            oval(c,x+4,2,1.5,1.5,"#77ecff")
-            curve(c,x-7,-17-side,x,-21,x+7,-17+side,color,1.8)
+            let light=c.createRadialGradient(x,-1,5,x,-1,18)
+            light.addColorStop(0,"#03eaff50");light.addColorStop(1,"#03eaff00")
+            oval(c,x,-1,18,18,light)
+            oval(c,x,-1,9,h*.91,"#07172f",color,3.5)
+            oval(c,x+1.5*p.gaze,-2+1.6*p.pitch,6.3,h*.61,"#020b21")
+            oval(c,x+1.6+p.gaze,-4+p.pitch,2.6,2.6,"white")
+            curve(c,x-6,-17-side,x,-21,x+6,-17+side,color,2.2)
         }
     }
     if(mode==="speak" || mode==="listen"){
@@ -394,7 +540,7 @@ function face(c,p,mode,t,blink,color) {
     }else if(mode==="think"){
         for(let i=-1;i<=1;i++) oval(c,i*8,14,2.7,2.7,Math.sin(t*5-i)>0?color:"#28617f")
     }else{
-        curve(c,-10,12,0,happy?26:21,10,12,color,3.5)
+        curve(c,-8,11,0,happy?24:19,8,11,color,3.5)
     }
     c.restore()
 }
@@ -494,21 +640,29 @@ function effects(c,mode,t,age,progress){
     }
 }
 
-function draw(c,p,mode,t,age,blink,progress) {
+function draw(c,p,mode,t,age,blink,progress,image) {
     const color=({sleep:"#84afd2",think:"#c998ff",oops:"#ffb442",celebrate:"#64ffc0",listen:"#63ccff"})[mode]||cyan
     c.lineCap="round";c.lineJoin="round"
     oval(c,100,191,40+p.y*0.45,6,"#08112445")
     oval(c,100,190,31+p.y*0.45,3,"#00000044")
     c.save();c.translate(p.x,p.y)
-    leg(c,p,-1,t);leg(c,p,1,t)
+    for(let side of [-1,1]) {
+        if(image) armorLeg(c,image,p,side,t)
+        else leg(c,p,side,t)
+    }
     c.translate(100,149);c.rotate(p.lean*Math.PI/180);c.translate(-100,-149)
-    c.save(); c.translate(100,132); c.scale(.8,.88); c.translate(-100,-132)
-    torso(c,color,t); c.restore()
-    if(mode!=="water")arm(c,p,-1,mode,t)
-    if(!["search","listen","think"].includes(mode))arm(c,p,1,mode,t)
-    face(c,p,mode,t,blink,color)
-    if(mode==="water")arm(c,p,-1,mode,t)
-    if(["search","listen","think"].includes(mode))arm(c,p,1,mode,t)
+    if(image) armorChest(c,image,t)
+    else {
+        c.save(); c.translate(100,132); c.scale(.8,.88); c.translate(-100,-132)
+        torso(c,color,t); c.restore()
+    }
+    const drawArm=side=>image?armorArm(c,image,p,side,mode,t):arm(c,p,side,mode,t)
+    const raised=["search","listen","think"].includes(mode)
+    if(mode!=="water")drawArm(-1)
+    if(!raised)drawArm(1)
+    face(c,p,mode,t,blink,color,image)
+    if(mode==="water")drawArm(-1)
+    if(raised)drawArm(1)
     effects(c,mode,t,age,progress)
     c.restore()
 }
