@@ -61,6 +61,9 @@ Window {
         function onUpdated(data) {
             let previous = buddy.s;
             buddy.s = data;
+            if (previous.job === "Downloading" && !data.job && !data.use_api) modes.currentIndex = 0;
+            if (data.modelName !== previous.modelName && installed.count)
+                installed.currentIndex = Math.max(0, installed.find(data.modelName));
             if (previous.job && !data.job) {
                 avatar.react(data.failed ? "oops" : "success", 1500);
             } else if (data.charging && previous.charging === false)
@@ -79,6 +82,19 @@ Window {
                 buddy.feedback = "";
             buddy.locate();
         }
+        function onCatalog(items) {
+            available.model = items;
+            available.currentIndex = items.length ? 0 : -1;
+        }
+        function onLibrary(items) {
+            installed.model = ["Direct actions only"].concat(items);
+            installed.currentIndex = Math.max(0, items.indexOf(s.modelName) + 1);
+            modes.currentIndex = s.use_api ? 1 : 0;
+            providers.currentIndex = s.provider === "Groq" ? 1 : 0;
+            modelId.text = s.api_model || "";
+            token.clear();
+        }
+        function onProgress(value) { transfer.value = value; }
         function onShowPage(name) {
             if (name === "Goodbye") {
                 avatar.demo = false;
@@ -519,13 +535,13 @@ Window {
                         Layout.bottomMargin: 14
                     }
                     Repeater {
-                        model: ["Wellness", "Settings"]
+                        model: ["Wellness", "Models", "Settings"]
                         Btn {
                             required property string modelData
                             Layout.fillWidth: true
                             primary: page === modelData
-                            text: modelData
-                            onClicked: buddy.openPage(modelData)
+                            text: modelData === "Models" ? "Model Manager" : modelData
+                            onClicked: host.action(modelData)
                         }
                     }
                     Item {
@@ -547,14 +563,14 @@ Window {
                 spacing: 16
                 RowLayout {
                     Txt {
-                        text: page
+                        text: page === "Models" ? "Model Manager" : page
                         font.pixelSize: 29
                         font.bold: true
                         Layout.fillWidth: true
                     }
                     Txt {
                         color: cyan
-                        text: s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
+                        text: s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : s.use_api ? "●  API" : "●  Local"
                         font.pixelSize: 14
                     }
                     Btn {
@@ -565,7 +581,7 @@ Window {
                 }
                 Rule {}
                 StackLayout {
-                    currentIndex: ["Wellness", "Settings"].indexOf(page)
+                    currentIndex: ["Wellness", "Models", "Settings"].indexOf(page)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     ScrollView {
@@ -736,6 +752,97 @@ Window {
                         }
                     }
                     ScrollView {
+                        id: models
+                        clip: true
+                        contentWidth: availableWidth
+                        ColumnLayout {
+                            width: models.availableWidth
+                            spacing: 11
+                            RowLayout {
+                                id: modes
+                                property int currentIndex: 0
+                                Repeater {
+                                    model: ["Local", "API"]
+                                    Btn {
+                                        required property string modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        text: modelData
+                                        primary: modes.currentIndex === index
+                                        onClicked: { token.clear(); modes.currentIndex = index; }
+                                    }
+                                }
+                            }
+                            Hint {
+                                text: "Active · " + (s.use_api ? s.provider + " / " + s.api_model + (s.apiReady ? "" : " · key required") : s.modelName || "Direct actions only")
+                                textFormat: Text.PlainText
+                            }
+                            Rule {}
+                            ColumnLayout {
+                                visible: modes.currentIndex === 0
+                                spacing: 10
+                                Heading { text: "Local agent" }
+                                RowLayout {
+                                    Picker { id: installed }
+                                    Btn {
+                                        text: "Use local"
+                                        enabled: !s.job && !s.recording
+                                        onClicked: host.configure("Local", installed.currentIndex > 0 ? installed.currentText : "", "")
+                                    }
+                                }
+                                Hint {
+                                    text: s.cores + " CPU cores · " + s.totalRam + " GiB RAM · " + s.ram + " GiB available. For speed try " + s.suggestion + ". This is an estimate."
+                                }
+                                Heading { text: "Hugging Face" }
+                                RowLayout {
+                                    Field {
+                                        id: repo
+                                        text: s.suggestion || ""
+                                        placeholderText: "owner/repository"
+                                        onTextEdited: available.model = []
+                                    }
+                                    Btn {
+                                        text: "Find files"
+                                        enabled: !s.job && !s.recording && !!repo.text.trim()
+                                        onClicked: host.lookup(repo.text)
+                                    }
+                                }
+                                Picker { id: available }
+                                RowLayout {
+                                    Hint { text: "Downloads switch to Local after the checksum matches." }
+                                    Btn {
+                                        primary: true
+                                        text: "Download"
+                                        enabled: !s.job && !s.recording && available.currentIndex >= 0
+                                        onClicked: host.download(repo.text, available.currentIndex)
+                                    }
+                                }
+                                ProgressBar {
+                                    id: transfer
+                                    Layout.fillWidth: true
+                                    visible: s.job === "Downloading"
+                                    to: 100
+                                }
+                            }
+                            ColumnLayout {
+                                visible: modes.currentIndex === 1
+                                spacing: 12
+                                Heading { text: "External API" }
+                                Picker { id: providers; model: ["OpenAI", "Groq"]; onActivated: { token.clear(); modelId.clear(); } }
+                                Field { id: modelId; placeholderText: "Model ID from your provider" }
+                                Field { id: token; echoMode: TextInput.Password; placeholderText: "API key for this session" }
+                                Hint { text: "Only unfamiliar commands need a model. Review each request before sharing the text. No microphone audio or screenshots are sent. Provider charges may apply." }
+                                Btn {
+                                    text: "Use API"
+                                    primary: true
+                                    enabled: !s.job && !s.recording && !!modelId.text.trim() && !!token.text.trim()
+                                    onClicked: { host.configure(providers.currentText, modelId.text, token.text); token.clear(); }
+                                }
+                            }
+                            Hint { text: s.modelStatus || "Review every model suggestion before it runs."; color: cyan; textFormat: Text.PlainText }
+                        }
+                    }
+                    ScrollView {
                         id: settings
                         clip: true
                         contentWidth: availableWidth
@@ -825,7 +932,7 @@ Window {
                                 pref: "controls"
                             }
                             Hint {
-                                text: "Use Ctrl+Alt+T to dictate text or Ctrl+Alt+F for commands. Press again to finish. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Commands run immediately."
+                                text: "Use Ctrl+Alt+T to dictate text or Ctrl+Alt+F for commands. Press again to finish. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Input requires approval."
                             }
                             Hint {
                                 text: s.folder || "Search scope · Documents, Downloads and Desktop"

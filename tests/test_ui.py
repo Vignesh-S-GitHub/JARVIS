@@ -88,6 +88,7 @@ def test_windows(tmp_path, monkeypatch):
     host.target = 42
     host.execute_voice("click")
     assert not calls
+    monkeypatch.setattr(host, "approve", lambda detail: True)
     host.change("controls", True)
     host.target = 42
     host.execute_voice("Jarvis, press tab.")
@@ -122,7 +123,7 @@ def test_windows(tmp_path, monkeypatch):
     host.execute_voice("Tell me a story")
     assert popup.property("message").startswith("Unknown action")
     assert not host.busy
-    for name in ("Wellness", "Settings"):
+    for name in ("Wellness", "Models", "Settings"):
         host.action(name)
         QTest.qWait(120)
         assert root.property("page") == name
@@ -130,6 +131,22 @@ def test_windows(tmp_path, monkeypatch):
             win = next(w for w in app.allWindows() if w.isVisible() and w.width() > 600)
             assert isinstance(win, QQuickWindow)
             assert win.grabWindow().save(str(Path("build") / (name + ".png")))
+    launches = []
+    monkeypatch.setattr("jarvis.agent.launch", launches.append)
+    host.execute_voice("Can you launch Visual Studio Code?")
+    assert launches == ["vs code"]
+    host.configure("OpenAI", "example", "test-token")
+    assert "test-token" not in host.p.model_dump_json()
+    monkeypatch.setattr(host, "approve", lambda prompt: False)
+    host.ask("Open a text editor for me")
+    assert not host.busy
+    host.busy = "Planning"
+    host.finished("open notepad")
+    assert launches == ["vs code"]
+    host.configure("Local", "", "")
+    assert not host.secret
+    host.ask("delete the report")
+    assert popup.property("message").startswith("Restricted")
     host.p.fullscreen = False
     host.action("test")
     QTest.qWait(80)

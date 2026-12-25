@@ -6,9 +6,18 @@ A Windows desktop companion for quick actions and wellness reminders. Commands u
 
 - Click once to start voice input and again to finish. Ctrl+Alt+F does the same. Ctrl+Alt+T toggles dictation into a focused text field.
 - Double-click or press Ctrl+Alt+J for Wellness. Type an action and press Enter, set water, stretch and eye reminders, or start a 25-minute focus timer.
-- Right-click for Chrome, YouTube, Settings or Quit. Drag to move. Ctrl+Alt+H toggles visibility. Ctrl+Alt+D pauses or resumes reminders.
+- Right-click for Voice command, Model Manager, Wellness or Settings. Drag to move. Ctrl+Alt+H toggles visibility. Ctrl+Alt+D pauses or resumes reminders.
 - Try “Open Chrome”, “Open Chrome and search for YouTube”, “Search YouTube for piano lessons”, “Find report”, “Open result one”, “Timer 5 minutes” or “Remind me to stretch in 20 minutes”.
-- Browser actions prefer Chrome and fall back to the default browser. Web queries go to Google or YouTube. File searches use the selected folder or Desktop, Documents and Downloads. Optional mouse and keyboard commands act immediately when enabled in Settings.
+- Browser actions prefer Chrome and fall back to the default browser. Web queries go to Google or YouTube. File searches use the selected folder or Desktop, Documents and Downloads. Enable mouse and keyboard commands in Settings. Review input and dictation before confirming. For a click or scroll, keep the pointer still and approve using the keyboard.
+
+## Model Manager
+
+Direct commands work without a language model. Try “Can you launch VS Code?”, “Open a new tab”, “Open Chrome and search YouTube”, then “Search on A2D”. JARVIS opens search URLs in the browser. It uses the active window title to recognize YouTube and remembers a recent YouTube action for two minutes. Say “search Google for …” to choose Google explicitly.
+
+- **Local** selects a GGUF from %LOCALAPPDATA%/Jarvis/models. Choose an existing file and click Use local, or enter a public Hugging Face owner/repository ID and click Find files. Select a single GGUF and approve Download to install and activate it. Downloads use a pinned revision and check size, GGUF header and SHA-256. Only use trusted publishers. Integrity checks cannot establish that a model is safe or compatible. Suggestions estimate CPU inference suitability from installed and free RAM. For low latency try a smaller instruct model.
+- **API** supports OpenAI or Groq. Enter a chat completions model ID available to your account and a session key. This sends the command text and action instructions only after you confirm. Provider policies and charges apply. The key is kept in memory and must be re-entered after restarting. Choose Local to disconnect.
+- Whisper handles microphone input separately in Settings. Direct actions run first. An unmatched request can use the selected model to propose one named app, web or YouTube search, or local filename search. The local runtime loads on demand, which can take several seconds. Each model proposal requires approval. The model has no shell, keyboard, file editing or screen access.
+- Recognized direct launches, timers, reminders and searches run immediately. Web searches send queries to the chosen website. Supported apps include Notepad, Calculator, Paint, File Explorer, Task Manager and VS Code at standard Windows install locations. The launcher does not execute arbitrary paths or arguments. Destructive operations are unsupported. Approved clicks, typing or shortcuts can affect existing content in the target application. Check focus and selected text before approving.
 
 ## Development
 
@@ -19,7 +28,7 @@ uv sync --locked
 uv run run.py
 ```
 
-For voice input run `./runtime.ps1` for whisper.cpp and `./models.ps1` for the optional Whisper Small download. Select the .bin file under Settings → Choose Whisper. Existing models can be reused. Settings, reminders and downloaded models live under `%LOCALAPPDATA%/Jarvis`. Voice clips use temporary files during transcription.
+For voice input run `./runtime.ps1` for whisper.cpp and llama.cpp and `./models.ps1` for the optional Whisper Small download. Select the .bin file under Settings → Choose Whisper. Existing models can be reused. Settings, reminders and downloaded models live under `%LOCALAPPDATA%/Jarvis`. Voice clips use temporary files during transcription.
 
 ## Check and package
 

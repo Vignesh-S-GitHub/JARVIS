@@ -26,6 +26,10 @@ class Preferences(BaseModel):
     paused: float = 0
     folder: str = ""
     whisper: str = ""
+    model: str = ""
+    provider: str = "OpenAI"
+    api_model: str = ""
+    use_api: bool = False
 
 
 MESSAGES = {"water": "Water break", "stretch": "Take a break", "eyes": "Rest your eyes"}

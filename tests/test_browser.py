@@ -7,8 +7,8 @@ def test_chrome_and_search() -> None:
         "Opening Chrome",
     )
     assert browser_action("Open Chrome, and then search for YouTube.") == (
-        "https://www.google.com/search?q=YouTube",
-        "Searching · YouTube",
+        "https://www.youtube.com/",
+        "Opening YouTube",
     )
 
 

@@ -11,6 +11,7 @@ from ctypes import wintypes as wt
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 import psutil
 from loguru import logger
 from PySide6.QtCore import (
@@ -22,6 +23,7 @@ from PySide6.QtCore import (
     QPointF,
     QRunnable,
     QStandardPaths,
+    Qt,
     QThreadPool,
     QTimer,
     QUrl,
@@ -32,9 +34,15 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices, QtAudio
 from PySide6.QtQml import QQmlApplicationEngine
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMenu,
+    QMessageBox,
+    QSystemTrayIcon,
+)
 
-from . import browser, control
+from . import agent, browser, control, hub
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
 from .voice import Engine
 from .windows import Shortcuts
@@ -106,6 +114,8 @@ class Work(QRunnable):
         try:
             value = self.fn()
         except (
+            httpx.HTTPError,
+            AttributeError,
             OSError,
             RuntimeError,
             ValueError,
@@ -125,6 +135,9 @@ class Host(QObject):
     notice = Signal(str)
     reply = Signal(str)
     completed = Signal(object)
+    catalog = Signal(list)
+    library = Signal(list)
+    progress = Signal(int)
 
     def __init__(self, app: QApplication, home: Path, smoke: bool = False):
         super().__init__()
@@ -132,6 +145,13 @@ class Host(QObject):
         self.store = Store(home / "jarvis.db")
         self.p = self.store.p
         self.engine = Engine()
+        self.models = home / "models"
+        self.files: list[hub.ModelFile] = []
+        self.secret = ""
+        self.suggestion = agent.suggestion()
+        self.model_status = ""
+        self.youtube_until = 0.0
+        self.confirming = False
         self.busy = ""
         self.results: list[Path] = []
         self.roots: list[Path] = []
@@ -165,8 +185,7 @@ class Host(QObject):
         for label, action in [
             ("Show JARVIS", "show"),
             ("Voice command", "Voice"),
-            ("Open Chrome", "chrome"),
-            ("Open YouTube", "youtube"),
+            ("Model Manager", "Models"),
             ("Wellness", "Wellness"),
             ("Settings", "Settings"),
             ("Start focus", "focus"),
@@ -271,6 +290,12 @@ class Host(QObject):
                 t["title"] == "Timer finished" and 0 < t["due"] - now <= 10
                 for t in tasks
             ),
+            suggestion=self.suggestion,
+            totalRam=round(psutil.virtual_memory().total / 2**30, 1),
+            cores=psutil.cpu_count(logical=False) or 1,
+            modelStatus=self.model_status,
+            modelName=Path(self.p.model).name,
+            apiReady=bool(self.secret),
             status=self.message,
             recent=self.store.recent(),
             voiceName=Path(self.p.whisper).name,
@@ -352,8 +377,11 @@ class Host(QObject):
     @Slot(str)
     def action(self, name: str) -> None:
         now = time.time()
-        if name in ("chrome", "youtube"):
-            self.ask("open " + name)
+        if self.confirming:
+            return
+        if name == "Models":
+            self.library.emit([p.name for p in hub.local_models(self.models)])
+            self.showPage.emit(name)
             return
         if name in ("Voice", "Dictate"):
             if self.hidden > now:
@@ -437,6 +465,123 @@ class Host(QObject):
             self.showPage.emit(name)
         self.publish()
 
+    def approve(self, detail: str) -> bool:
+        if self.confirming:
+            return False
+        self.confirming = True
+        try:
+            dialog = QMessageBox()
+            dialog.setWindowTitle("JARVIS · Review action")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+            dialog.setText(detail)
+            dialog.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+            return dialog.exec() == QMessageBox.StandardButton.Yes
+        finally:
+            self.confirming = False
+
+    @Slot(str, str, str)
+    def configure(self, provider: str, model: str, key: str) -> None:
+        if self.busy or self.mic:
+            return
+        model = model.strip()
+        if provider == "Local":
+            if model and model not in [f.name for f in hub.local_models(self.models)]:
+                return
+            self.p.model = str(self.models / model) if model else ""
+            self.secret = ""
+            self.p.use_api = False
+            self.model_status = (
+                "Local agent selected" if model else "Direct actions only"
+            )
+        elif (
+            provider in agent.PROVIDERS
+            and re.fullmatch(r"[a-zA-Z0-9_./:-]{1,120}", model)
+            and key.strip()
+        ):
+            self.p.provider = provider
+            self.p.api_model = model
+            self.secret = key.strip()
+            self.p.use_api = True
+            self.model_status = "API selected · Key held in memory until exit"
+        else:
+            self.model_status = "Enter a valid model ID and API key."
+        self.store.save()
+        self.publish()
+
+    @Slot(str)
+    def lookup(self, repo: str) -> None:
+        if self.busy or self.mic:
+            return
+        self.files = []
+        self.catalog.emit([])
+        self.model_status = "Looking for verified GGUF files…"
+
+        def fetch() -> list[hub.ModelFile] | str:
+            try:
+                with hub.client() as client:
+                    return hub.lookup(repo, client)
+            except hub.HubError as exc:
+                return str(exc)
+
+        self.start("Finding models", fetch)
+
+    @Slot(str, int)
+    def download(self, repo: str, index: int) -> None:
+        if self.busy or self.mic or not 0 <= index < len(self.files):
+            return
+        item = self.files[index]
+        if repo.strip() != item.repo:
+            return
+        if not self.approve(
+            f"Download {item.label} from {item.repo} and activate it locally? Only load models from publishers you trust."
+        ):
+            return
+        self.model_status = "Downloading and checking SHA-256…"
+        self.progress.emit(0)
+
+        def install() -> Path | str:
+            try:
+                with hub.client() as client:
+                    return hub.install(
+                        item,
+                        self.models,
+                        client,
+                        self.engine.stop.is_set,
+                        self.progress.emit,
+                    )
+            except hub.HubError as exc:
+                return str(exc)
+
+        self.start("Downloading", install)
+
+    def plan(self, text: str) -> None:
+        if self.p.use_api:
+            provider, model, key = self.p.provider, self.p.api_model, self.secret
+            if not key or provider not in agent.PROVIDERS:
+                self.respond("Enter your API key in Model Manager.")
+                return
+            if not self.approve(
+                f"Send this command to {provider} ({model})? Usage charges may apply.\n\n{text}"
+            ):
+                self.respond("Cancelled")
+                return
+            self.start(
+                "Planning",
+                lambda: agent.validate(agent.remote(provider, model, key, text)),
+            )
+        elif self.p.model and Path(self.p.model) in hub.local_models(self.models):
+            path = Path(self.p.model)
+            self.start(
+                "Planning",
+                lambda: agent.validate(agent.local(path, text, self.engine.stop)),
+            )
+        else:
+            self.respond("Unknown action. Choose a model in Model Manager.")
+
     def start(self, job: str, fn: Callable) -> None:
         if self.busy:
             return
@@ -451,8 +596,31 @@ class Host(QObject):
         job = self.busy
         self.failed = result is None
         self.busy = ""
-        if self.engine.stop.is_set():
+        if job in ("Finding models", "Downloading"):
+            if self.engine.stop.is_set():
+                self.model_status = "Stopped"
+            elif isinstance(result, list):
+                self.files = result
+                self.catalog.emit([f.label for f in result])
+                self.model_status = "Select a file that fits your available memory."
+            elif isinstance(result, Path):
+                self.library.emit([p.name for p in hub.local_models(self.models)])
+                self.configure("Local", result.name, "")
+            else:
+                self.model_status = (
+                    result
+                    if isinstance(result, str)
+                    else "Check network, disk space and repository access."
+                )
+        elif self.engine.stop.is_set():
             self.reply.emit("Stopped")
+        elif job == "Planning":
+            if not isinstance(result, str) or not result:
+                self.respond("No supported action. Check your model or rephrase.")
+            elif self.approve("Run this action?\n\n" + result):
+                self.dispatch(result, False)
+            else:
+                self.respond("Cancelled")
         elif result is None:
             self.reply.emit(
                 "Check your Whisper model and audio runtime."
@@ -482,6 +650,12 @@ class Host(QObject):
             return
         if dictate:
             # Literal speech never enters the command parser, including words like "click".
+            if not self.approve(
+                "Type into the previously focused window? Selected text may be replaced.\n"
+                + text
+            ):
+                self.respond("Cancelled")
+                return
             self.message = control.perform(control.Gesture("type", text), target)
             self.reply.emit("Typed" if self.message == "Done." else self.message)
             return
@@ -491,8 +665,26 @@ class Host(QObject):
         if not text:
             self.reply.emit("No speech detected.")
             return
+        text = agent.normalize(text)
+        if agent.UNSAFE.search(text):
+            self.respond("Restricted action. Nothing was run.")
+            return
         gesture = control.parse(text)
         if gesture:
+            position = QCursor.pos()
+            if (
+                self.p.controls
+                and target
+                and not self.approve(
+                    "Allow input in the previous window? This can change its contents. For clicks or scrolling, use the keyboard to confirm.\n"
+                    + text
+                )
+            ):
+                self.respond("Cancelled")
+                return
+            if gesture.kind in ("click", "scroll") and position != QCursor.pos():
+                self.respond("Pointer moved. Retry and confirm with the keyboard.")
+                return
             self.message = (
                 control.perform(gesture, target)
                 if self.p.controls and target
@@ -578,13 +770,31 @@ class Host(QObject):
 
     @Slot(str)
     def ask(self, text: str) -> None:
-        text = text.strip()[:2000]
-        if self.busy or not text:
+        self.dispatch(text, True)
+
+    def dispatch(self, text: str, allow_model: bool) -> None:
+        if len(text) > 1000:
+            self.respond("Shorten this command to 1,000 characters.")
+            return
+        if self.busy or self.confirming or self.mic:
+            return
+        text = agent.normalize(text)
+        if agent.UNSAFE.search(text):
+            self.respond("Restricted action. Nothing was run.")
+            return
+        if not text:
             return
         now = time.time()
         cmd = text.lower().rstrip(".?!")
         web = (
-            browser.browser_action(text)
+            browser.browser_action(
+                text,
+                allow_model
+                and (
+                    time.monotonic() < self.youtube_until
+                    or browser.youtube_active(control.foreground())
+                ),
+            )
             if not cmd.startswith("search files ")
             else None
         )
@@ -592,6 +802,11 @@ class Host(QObject):
             url, label = web
             try:
                 opened = browser.launch(url)
+                self.youtube_until = (
+                    time.monotonic() + 120
+                    if url.startswith("https://www.youtube.com/")
+                    else 0
+                )
                 self.respond(
                     label if opened == "Chrome" else "Opened in your default browser"
                 )
@@ -645,36 +860,27 @@ class Host(QObject):
                 (f"Battery {b.percent:.0f}% · " if b else "")
                 + f"{psutil.virtual_memory().available / 2**30:.1f} GB RAM available."
             )
-        elif cmd in ("open calculator", "open notepad"):
+        elif name := agent.application(text):
             try:
-                subprocess.Popen(
-                    [
-                        str(
-                            Path(os.environ["SystemRoot"])
-                            / "System32"
-                            / (
-                                "calc.exe"
-                                if cmd.endswith("calculator")
-                                else "notepad.exe"
-                            )
-                        )
-                    ]
-                )
-                self.respond("Opening " + cmd[5:] + ".")
+                agent.launch(name)
+                self.youtube_until = 0
+                self.respond("Opening " + name)
             except OSError:
-                self.respond("I couldn’t launch that application.")
+                self.respond("Could not locate " + name)
         elif match := re.fullmatch(
             r"(?:set (?:a )?)?timer (?:for )?(\d{1,4}) (seconds?|minutes?|hours?)", cmd
         ):
             seconds = int(match[1]) * {"s": 1, "m": 60, "h": 3600}[match[2][0]]
             self.store.schedule("Timer finished", now + seconds)
             self.respond(f"Timer set for {match[1]} {match[2]}.")
+        elif allow_model:
+            self.plan(text)
         else:
-            self.respond("Unknown action. Try “open Chrome” or “timer 5 minutes”.")
+            self.respond("Unsupported action")
 
     @Slot()
     def record(self) -> None:
-        if self.busy or self.mic:
+        if self.busy or self.mic or self.confirming:
             return
         self.target = 0
         self.dictating = False
