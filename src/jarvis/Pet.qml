@@ -38,10 +38,10 @@ Canvas {
             return tour[demoIndex];
         if (reaction === "pet" || reaction === "land")
             return reaction;
-        if (stateData.job)
-            return Robot.job(stateData);
         if (stateData.speaking)
             return "speak";
+        if (stateData.job)
+            return Robot.job(stateData);
         if (stateData.sleeping && !hovered)
             return "sleep";
         if (reaction)

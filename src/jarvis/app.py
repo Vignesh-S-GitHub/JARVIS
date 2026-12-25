@@ -39,6 +39,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 from . import control, hub
 from .ai import Engine, local_tags
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
+from .live import MODEL, Endpoint, SpeechQueue
 from .windows import Shortcuts
 
 HERE = Path(__file__).parent
@@ -155,6 +156,19 @@ class Host(QObject):
         self.utterance: QTextToSpeech | None = None
         self.mic: QAudioSource | None = None
         self.dictating = False
+        self.live = False
+        self.speaker = SpeechQueue(self)
+        self.speaker.changed.connect(self.publish)
+        self.speaker.failed.connect(self.end_live)
+        self.speaker.drained.connect(self.resume_after_speech)
+        self.partial.connect(self.speak_partial)
+        self.endpoint = Endpoint()
+        self.listen_timer = QTimer(self)
+        self.listen_timer.setInterval(80)
+        self.listen_timer.timeout.connect(self.detect_pause)
+        self.resume = QTimer(self)
+        self.resume.setSingleShot(True)
+        self.resume.timeout.connect(self.listen)
         self.load_samples = 0
         self.buffer = QBuffer(self)
         self.current = 0
@@ -178,6 +192,8 @@ class Host(QObject):
         self.limit.timeout.connect(self.stop_audio)
         self.tray = QSystemTrayIcon(app.windowIcon(), self)
         self.menu = QMenu()
+        self.live_menu = self.menu.addAction("Start live conversation")
+        self.live_menu.triggered.connect(lambda: self.action("Live"))
         for label, action in [
             ("Show buddy", "show"),
             ("Commands", "Commands"),
@@ -260,6 +276,9 @@ class Host(QObject):
         battery = psutil.sensors_battery()
         tasks = self.store.pending()
         focus = next((int(t["due"] - now) for t in tasks if t["kind"] == "focus"), 0)
+        self.live_menu.setText(
+            "End live conversation" if self.live else "Start live conversation"
+        )
         data = dict(
             **p,
             seconds=int(self.store.seconds),
@@ -276,7 +295,9 @@ class Host(QObject):
             visible=self.hidden <= now and not self.covered,
             sleeping=self.idle >= 300,
             failed=self.failed,
-            speaking=bool(
+            live=self.live,
+            speaking=self.speaker.sink is not None
+            or bool(
                 self.utterance
                 and self.utterance.state() == QTextToSpeech.State.Speaking
             ),
@@ -312,7 +333,9 @@ class Host(QObject):
     def tick(self) -> None:
         now = time.time()
         self.idle = inactivity()
-        self.covered = not self.p.top and self.p.fullscreen and fullscreen()
+        self.covered = (
+            not self.live and not self.p.top and self.p.fullscreen and fullscreen()
+        )
         self.load_samples = self.load_samples + 1 if psutil.cpu_percent() > 92 else 0
         self.store.tick(now, self.idle)
         if now - self.last_save > 30:
@@ -375,6 +398,8 @@ class Host(QObject):
             "ollama",
         ):
             return
+        if key == "ollama" and self.live:
+            return
         if key == "ollama" and value not in self.tags:
             return
         if key == "ollama":
@@ -396,9 +421,122 @@ class Host(QObject):
         self.snap()
         self.store.save()
 
+    def begin_live(self) -> None:
+        if self.busy or self.mic:
+            self.reply.emit("Busy")
+            return
+        if not (
+            Path(self.p.whisper).is_file()
+            and (self.p.ollama or Path(self.p.model).is_file())
+        ):
+            self.action("Models")
+            self.message = "Select Whisper and a local chat model for Live."
+            self.publish()
+            return
+        if not (MODEL / "model.int8.onnx").is_file():
+            self.reply.emit("Kokoro is missing. Install the JARVIS voice package.")
+            self.action("Commands")
+            return
+        self.live = True
+        self.hidden = 0
+        self.covered = False
+        self.click_through = False
+        self.listen()
+        if self.live:
+            self.speaker.warm()
+
+    def listen(self) -> None:
+        if not self.live:
+            return
+        self.speaker.reset()
+        self.endpoint = Endpoint()
+        self._capture()
+        if self.mic:
+            self.limit.start(31000)
+            self.listen_timer.start()
+        elif self.live:
+            self.end_live("Cannot start live input. Check your microphone.")
+
+    def detect_pause(self) -> None:
+        if not self.live or not self.mic:
+            return
+        if self.mic.error() != QtAudio.Error.NoError:
+            self.end_live("Microphone input stopped.")
+            return
+        pos = self.endpoint.offset
+        size = (self.buffer.size() - pos) // 640 * 640
+        if size < 640:
+            return
+        ready = self.endpoint.feed(bytes(self.buffer.data().mid(pos, size).data()))
+        if ready or self.endpoint.offset >= 30 * 32000:
+            self.stop_audio()
+
+    @Slot(str)
+    def speak_partial(self, text: str) -> None:
+        if self.live and self.busy == "Thinking":
+            self.speaker.submit(text)
+
+    def resume_after_speech(self) -> None:
+        if self.live:
+            self.resume.start(320)
+
+    def end_live(self, reason: str = "") -> None:
+        if not self.live:
+            return
+        self.live = False
+        self.resume.stop()
+        self.listen_timer.stop()
+        self.speaker.reset()
+        if self.mic:
+            self._release_mic()
+        if self.busy in ("Thinking", "Transcribing"):
+            self.engine.stop.set()
+            self.engine.unload()
+        if reason:
+            self.message = reason
+            self.reply.emit(reason)
+        self.publish()
+
+    def live_question(self, text: str) -> None:
+        text = " ".join(text.split())
+        if not text or text.startswith(("[", "(")):
+            self.resume_after_speech()
+            return
+        if text.casefold().strip(".!?") in {
+            "end live",
+            "stop listening",
+            "end conversation",
+        }:
+            self.end_live()
+            return
+        self.transcript.emit(text)
+        # Continuous conversations cannot invoke desktop automation.
+        self.chat(text, live=True)
+
     @Slot(str)
     def action(self, name: str) -> None:
         now = time.time()
+        if name == "Live":
+            if self.live:
+                self.end_live()
+            else:
+                self.begin_live()
+            return
+        if self.live and name in (
+            "Voice",
+            "Dictate",
+            "stop",
+            "hide",
+            "toggle",
+            "quit",
+            "passthrough",
+            "unload",
+            "model",
+            "whisper",
+        ):
+            self.end_live()
+            if name in ("Voice", "Dictate", "stop"):
+                return
         if name == "Models":
             self.refresh_models()
         if name in ("Voice", "Dictate"):
@@ -510,7 +648,7 @@ class Host(QObject):
 
     @Slot(int)
     def choose_model(self, index: int) -> None:
-        if self.busy or not 0 <= index < len(self.library):
+        if self.live or self.busy or not 0 <= index < len(self.library):
             return
         path = self.library[index]
         if path.is_symlink() or not path.is_file():
@@ -571,7 +709,7 @@ class Host(QObject):
             return local_tags(client)
 
     def start(self, job: str, fn: Callable) -> None:
-        if self.busy:
+        if self.busy or (self.live and job not in ("Thinking", "Transcribing")):
             return
         self.engine.stop.clear()
         self.busy = job
@@ -590,6 +728,9 @@ class Host(QObject):
             or (job in ("Finding models", "Downloading") and isinstance(result, str))
         )
         self.busy = ""
+        if self.live and self.failed:
+            self.end_live("Live stopped. Check the local chat and Whisper models.")
+            return
         if job == "Transcribing" and self.failed:
             self.target = 0
             self.dictating = False
@@ -644,7 +785,10 @@ class Host(QObject):
                 "Select a local model" if result else "No local models found."
             )
         elif job == "Transcribing":
-            self.execute_voice(str(result))
+            if self.live:
+                self.live_question(str(result))
+            else:
+                self.execute_voice(str(result))
         elif job == "Thinking":
             self.history.append({"role": "assistant", "content": str(result)})
             self.history = self.history[-6:]
@@ -758,7 +902,9 @@ class Host(QObject):
 
     def respond(self, text: str) -> None:
         self.reply.emit(text)
-        if self.p.speech:
+        if self.live:
+            self.speaker.submit(text, final=True)
+        elif self.p.speech:
             if not self.utterance:
                 self.utterance = QTextToSpeech(self)
                 self.utterance.stateChanged.connect(self.publish)
@@ -768,7 +914,7 @@ class Host(QObject):
     @Slot(str)
     def ask(self, text: str) -> None:
         text = text.strip()[:2000]
-        if self.busy or not text:
+        if self.live or self.busy or not text:
             return
         now = time.time()
         cmd = text.lower().rstrip(".?!")
@@ -849,27 +995,34 @@ class Host(QObject):
                 "Try “timer 5 minutes”, “find budget”, “status” or “start focus”. Select a local model in Models for general chat."
             )
         else:
-            if (
-                self.p.model
-                and Path(self.p.model).is_file()
-                and not self.engine.loaded
-                and psutil.virtual_memory().available
-                < Path(self.p.model).stat().st_size + 1200 * 1024**2
-            ):
-                self.respond(
-                    "Low available memory. Close other apps or choose a smaller model."
-                )
-                return
-            self.history.append({"role": "user", "content": text})
-            self.start(
-                "Thinking",
-                lambda: self.engine.chat(
-                    self.p.model, self.p.ollama, self.history, self.partial.emit
-                ),
+            self.chat(text)
+
+    def chat(self, text: str, *, live: bool = False) -> None:
+        if (
+            self.p.model
+            and Path(self.p.model).is_file()
+            and not self.engine.loaded
+            and psutil.virtual_memory().available
+            < Path(self.p.model).stat().st_size + 1200 * 1024**2
+        ):
+            self.respond(
+                "Low available memory. Close other apps or choose a smaller model."
             )
+            return
+        self.history.append({"role": "user", "content": text})
+        self.start(
+            "Thinking",
+            lambda: self.engine.chat(
+                self.p.model, self.p.ollama, self.history, self.partial.emit, live=live
+            ),
+        )
 
     @Slot()
     def record(self) -> None:
+        if not self.live:
+            self._capture()
+
+    def _capture(self) -> None:
         if self.busy or self.mic:
             return
         self.target = 0
@@ -931,6 +1084,18 @@ class Host(QObject):
         error = self.mic.error()
         # Stop before copying so the audio backend can finish its last write.
         audio = self._release_mic()
+        if self.live:
+            self.listen_timer.stop()
+            if not audio:
+                self.end_live("No microphone audio received.")
+                return
+            if error != QtAudio.Error.NoError:
+                self.end_live("Microphone input stopped.")
+                return
+            if self.endpoint.start is None:
+                self.resume_after_speech()
+                return
+            audio = audio[self.endpoint.start : self.endpoint.offset]
         if error != QtAudio.Error.NoError:
             self._audio_error(error)
             return
@@ -945,7 +1110,9 @@ class Host(QObject):
             self.publish()
 
     def close(self) -> None:
+        self.end_live()
         self.timer.stop()
+        self.speaker.pool.waitForDone()
         if self.shortcuts:
             self.app.removeNativeEventFilter(self.shortcuts)
             self.shortcuts.close()

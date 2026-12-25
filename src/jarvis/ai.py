@@ -116,10 +116,19 @@ class Engine:
         raise RuntimeError("Model did not start")
 
     def chat(
-        self, model: str, tag: str, history: list[dict], emit: Callable[[str], None]
+        self,
+        model: str,
+        tag: str,
+        history: list[dict],
+        emit: Callable[[str], None],
+        *,
+        live: bool = False,
     ) -> str:
         with httpx.Client(trust_env=False, timeout=90) as client:
-            messages = [{"role": "system", "content": SYSTEM}, *history[-6:]]
+            instruction = SYSTEM
+            if live:
+                instruction += " This is a spoken conversation. Answer naturally in one or two short English sentences. Start with a short sentence. No markdown, lists or URLs."
+            messages = [{"role": "system", "content": instruction}, *history[-6:]]
             headers = {}
             if tag:
                 if tag not in local_tags(client):
@@ -136,8 +145,8 @@ class Engine:
                     "model": tag,
                     "messages": messages,
                     "stream": True,
-                    "keep_alive": 0,
-                    "options": {"num_predict": 512, "num_ctx": 4096},
+                    "keep_alive": "5m" if live else 0,
+                    "options": {"num_predict": 96 if live else 512, "num_ctx": 4096},
                 }
             else:
                 self.load(model, client)
@@ -146,7 +155,7 @@ class Engine:
                 body = {
                     "messages": messages,
                     "stream": True,
-                    "max_tokens": 512,
+                    "max_tokens": 96 if live else 512,
                     "temperature": 0.6,
                 }
             output = ""

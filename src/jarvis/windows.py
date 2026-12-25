@@ -15,6 +15,7 @@ class Shortcuts(QAbstractNativeEventFilter):
         for key, name in {
             "J": "summon",
             "F": "Voice",
+            "L": "Live",
             "T": "Dictate",
             "H": "toggle",
             "D": "pause",

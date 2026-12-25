@@ -80,3 +80,55 @@ def test_capture_error_discards_input(host, monkeypatch, at_start):
     assert not host.buffer.isOpen() and not host.buffer.size()
     assert "microphone" in host.message.lower()
     assert ("permissions" in host.message) == at_start
+
+
+def test_hands_free_session(host, monkeypatch, tmp_path):
+    # Never open a real input or output device.
+    from PySide6.QtTest import QTest
+
+    (tmp_path / "model.int8.onnx").touch()
+    monkeypatch.setattr(desktop, "MODEL", tmp_path)
+    host.p.whisper = host.p.model = str(tmp_path / "model.int8.onnx")
+    monkeypatch.setattr(host.speaker, "warm", lambda: None)
+    monkeypatch.setattr(host.engine, "transcribe", lambda model, data: "Open notepad.")
+    spoken = []
+
+    def answer(model, tag, history, emit, *, live):
+        assert live and history[-1]["content"] == "Open notepad."
+        emit("This is a conversation. ")
+        return "This is a conversation. Ready."
+
+    monkeypatch.setattr(host.engine, "chat", answer)
+    monkeypatch.setattr(
+        host, "execute_voice", lambda _: pytest.fail("Live reached the command parser")
+    )
+    monkeypatch.setattr(
+        host.speaker, "submit", lambda text, final=False: spoken.append((text, final))
+    )
+    host.action("Live")
+    assert host.live and host.mic and host.listen_timer.isActive()
+    host.buffer.write(b"\x00\x20" * 3200 + bytes(24000))
+    host.detect_pause()
+    assert host.mic is None
+    for _ in range(100):
+        QTest.qWait(10)
+        if not host.busy:
+            break
+    assert spoken == [
+        ("This is a conversation. ", False),
+        ("This is a conversation. Ready.", True),
+    ]
+    assert host.live and host.mic is None
+    host.speaker.drained.emit()
+    QTest.qWait(430)
+    assert host.mic and host.live
+    host.action("Live")
+    assert not host.live and host.mic is None and not host.listen_timer.isActive()
+    assert not host.resume.isActive() and not host.limit.isActive()
+
+
+def test_end_live_cancels_resume(host):
+    host.live = True
+    host.resume_after_speech()
+    host.action("hide")
+    assert not host.live and not host.resume.isActive()

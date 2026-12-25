@@ -11,6 +11,15 @@ A small floating Windows 11 companion with local reminders, push-to-talk, chat a
 5. Say “Jarvis, find report” or “search for budget PDF”. JARVIS checks filenames in Documents, Downloads and Desktop by default. Use Settings to restrict the search to one folder. Commands shows numbered matches. Say “open result one” or “show folder two”. Search stops after 100 results or about 20 seconds. Unrecognized file types open their containing folder.
 6. Ctrl+Alt+J opens Commands, Ctrl+Alt+H toggles visibility and Ctrl+Alt+D pauses or resumes reminders for one hour.
 
+## Live conversation
+
+Select a local chat model and Whisper in Models. Click **Commands → Live**, hold the desktop microphone, or use **Ctrl+Alt+L**. Speak normally and pause. JARVIS sends each spoken turn to Whisper locally, then sends the transcript to the selected local chat model. Speech output uses the English voice in [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models). The voice is bundled in the Windows build. This works independently of the standard read-aloud setting.
+
+- A pause of about 640 ms ends a turn. The 30-second capture window rolls over while waiting. Microphone input pauses during processing and speech, then resumes automatically. This is hands-free turn-taking. Speech recognition and generation can take several seconds, especially when loading models.
+- The conversation uses the short local chat history. Spoken turns in Live cannot invoke desktop actions. Use the separate command or dictation modes for those.
+- Click the red stop button or End Live, press Ctrl+Alt+L, or say “stop listening” during a listening turn. Closing the dashboard keeps Live running. Hiding JARVIS ends it. Avoid private background conversations during a session.
+- Kokoro reads English prose. Unfamiliar names and abbreviations may be skipped. Spoken replies are kept short. The local speech engine uses an int8 ONNX export with the US English lexicon. The model license ships with the runtime.
+
 ## Voice control
 
 Enable **Settings → Voice & privacy → Voice mouse and keyboard control**. Focus your target app and use Ctrl+Alt+F twice for each spoken action. JARVIS checks the active window again when transcription finishes. Keep the pointer inside the target for clicks and scrolling. Microphone controls inside JARVIS are for other commands. Voice input may be misunderstood. Commands run immediately, so avoid sensitive fields and irreversible actions.
@@ -72,7 +81,10 @@ Windows 11 x64, uv, PowerShell and Windows curl are required. Use the project ro
 
     uv sync --locked
     .\runtime.ps1
+    .\kokoro.ps1
     uv run run.py
+
+The optional kokoro.ps1 script downloads a 132 MB release archive and verifies its SHA-256 before extraction. The Windows build runs this step if needed and checks synthesis without opening the microphone or speakers.
 
 runtime.ps1 fetches pinned Windows CPU binaries for llama.cpp and whisper.cpp, verifies the archives and extracts them under runtime. It does not fetch model weights. It is optional for Essentials mode.
 

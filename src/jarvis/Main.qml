@@ -20,6 +20,7 @@ Window {
             voiceName: "",
             status: ""
         })
+    readonly property string liveStatus: s.recording ? "Listening" : s.speaking ? "Speaking" : s.job === "Transcribing" ? "Hearing" : s.job ? "Thinking" : "Preparing"
     property string page: "Commands"
     property string alertText: ""
     property string responseBadge: ""
@@ -66,7 +67,7 @@ Window {
             query.forceActiveFocus();
     }
     function send() {
-        if (!input.text.trim() || s.job || s.recording)
+        if (!input.text.trim() || s.job || s.recording || s.live)
             return;
         let msg = input.text.trim();
         chats.append({
@@ -231,15 +232,15 @@ Window {
                     required property string modelData
                     required property int index
                     objectName: "dock" + modelData
-                    readonly property bool active: !!buddy.s.recording && (buddy.s.dictating ? index === 1 : index === 0)
+                    readonly property bool active: buddy.s.live ? index === 0 : !!buddy.s.recording && (buddy.s.dictating ? index === 1 : index === 0)
                     width: 30
                     height: 28
                     radius: 14
                     color: active ? "#ff5a66" : hover.containsMouse ? "#27516e" : "transparent"
                     opacity: enabled ? 1 : .45
-                    enabled: index === 2 || (!buddy.s.job && (!buddy.s.recording || active))
+                    enabled: index === 2 || (buddy.s.live ? index === 0 : !buddy.s.job && (!buddy.s.recording || active))
                     Accessible.role: Accessible.Button
-                    Accessible.name: active ? "Stop recording" : ["Voice commands", "Dictate text", "Quick actions"][index]
+                    Accessible.name: active && buddy.s.live ? "End live conversation" : active ? "Stop recording" : ["Voice commands", "Dictate text", "Quick actions"][index]
                     Accessible.onPressAction: host.action(modelData)
                     Canvas {
                         anchors.centerIn: parent
@@ -289,18 +290,26 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: host.action(tool.modelData)
+                        property bool held: false
+                        onPressed: held = false
+                        onPressAndHold: {
+                            if (tool.index === 0 && !buddy.s.recording && !buddy.s.live) {
+                                held = true;
+                                host.action("Live");
+                            }
+                        }
+                        onClicked: if (!held) host.action(tool.modelData)
                     }
                     ToolTip.visible: hover.containsMouse
                     ToolTip.delay: 400
-                    ToolTip.text: active ? "Stop recording" : ["Voice commands  ·  Ctrl+Alt+F", "Dictate into the active app  ·  Ctrl+Alt+T", "Quick actions"][index]
+                    ToolTip.text: active && buddy.s.live ? "End live conversation" : active ? "Stop recording" : ["Command · Hold for Live", "Dictate into the active app  ·  Ctrl+Alt+T", "Quick actions"][index]
                 }
             }
         }
     }
     Rectangle {
         id: badge
-        visible: !!(s.focus || s.job || s.recording || avatar.demo || buddy.responseBadge)
+        visible: !!(s.live || s.focus || s.job || s.recording || avatar.demo || buddy.responseBadge)
         anchors.horizontalCenter: parent.horizontalCenter
         y: avatar.height + 36
         color: panel
@@ -312,7 +321,7 @@ Window {
             anchors.centerIn: parent
             width: parent.width - 6
             horizontalAlignment: Text.AlignHCenter
-            text: s.recording ? (s.dictating ? "Dictating" : "Listening") : avatar.demo ? avatar.labels[avatar.demoIndex] : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
+            text: s.live ? "Live · " + buddy.liveStatus : s.recording ? (s.dictating ? "Dictating" : "Listening") : avatar.demo ? avatar.labels[avatar.demoIndex] : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
             font.pixelSize: 11
             elide: Text.ElideRight
             color: cyan
@@ -338,7 +347,7 @@ Window {
             start = Qt.point(mouse.x, mouse.y);
             if (mouse.button === Qt.RightButton)
                 host.action("menu");
-            if (mouse.button === Qt.MiddleButton) {
+            if (mouse.button === Qt.MiddleButton && !s.live) {
                 host.record();
             }
         }
@@ -354,7 +363,7 @@ Window {
             }
         }
         onReleased: mouse => {
-            if (mouse.button === Qt.MiddleButton)
+            if (mouse.button === Qt.MiddleButton && !s.live)
                 host.stop_audio();
             if (mouse.button === Qt.LeftButton) {
                 if (moved)
@@ -365,7 +374,7 @@ Window {
                 }
             }
         }
-        onCanceled: host.stop_audio()
+        onCanceled: if (!s.live) host.stop_audio()
         onDoubleClicked: mouse => {
             if (mouse.button === Qt.LeftButton) {
                 click.stop();
@@ -668,11 +677,11 @@ Window {
                     }
                     Txt {
                         color: cyan
-                        text: s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
+                        text: s.live ? "● Live · " + buddy.liveStatus : s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
                         font.pixelSize: 14
                     }
                     Btn {
-                        visible: !!s.job
+                        visible: !!s.job && !s.live
                         text: "Stop"
                         onClicked: host.action("stop")
                     }
@@ -691,8 +700,15 @@ Window {
                                 elide: Text.ElideMiddle
                             }
                             Btn {
+                                text: s.live ? "End Live" : "Live"
+                                objectName: "liveToggle"
+                                primary: true
+                                enabled: !!s.live || (!s.job && !s.recording)
+                                onClicked: host.action("Live")
+                            }
+                            Btn {
                                 text: "Clear"
-                                enabled: !s.job
+                                enabled: !s.job && !s.live
                                 onClicked: {
                                     chats.clear();
                                     host.action("clear");
@@ -794,20 +810,20 @@ Window {
                             }
                             Btn {
                                 text: s.recording ? "Listening" : "Hold mic"
-                                enabled: !s.job
+                                enabled: !s.job && !s.live
                                 onPressed: host.record()
                                 onReleased: host.stop_audio()
-                                onCanceled: host.stop_audio()
+                                onCanceled: if (!s.live) host.stop_audio()
                             }
                             Btn {
                                 text: "Run"
                                 primary: true
-                                enabled: !s.job && !s.recording
+                                enabled: !s.job && !s.recording && !s.live
                                 onClicked: buddy.send()
                             }
                         }
                         Hint {
-                            text: "Release to run a voice command. Say “find budget” then “open result one”."
+                            text: s.live ? "Kokoro · Pause to send. Say “stop listening” or press Ctrl+Alt+L to end." : "Live · Ctrl+Alt+L for conversation. Hold mic for a single command."
                         }
                     }
                     ScrollView {
@@ -1205,8 +1221,11 @@ Window {
                             Heading {
                                 text: "Voice & privacy"
                             }
+                            Hint {
+                                text: "Live uses Whisper, your selected chat model and Kokoro. Hold the desktop mic or press Ctrl+Alt+L to start. The red stop button ends the session."
+                            }
                             SwitchRow {
-                                label: "Read replies aloud"
+                                label: "Read standard replies aloud"
                                 pref: "speech"
                             }
                             SwitchRow {
