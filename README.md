@@ -10,6 +10,17 @@ A small floating Windows 11 companion with local reminders, push-to-talk, chat a
 4. In Find files, select one trusted local directory and enter filename words or extensions, e.g. “project pdf”. Search is case-insensitive and limited to 100 matches or about 20 seconds. It skips dot folders and directory junctions. File contents are not indexed. Unrecognized file types open the containing folder. Remove folder access in Settings.
 5. Ctrl+Alt+J summons chat, F opens Files, H toggles visibility, D pauses or resumes reminders for one hour. All four use Ctrl+Alt and register only if available. Check Settings for successful registrations.
 
+## Desktop pet
+
+JARVIS draws its eyes, visor, jointed armor, hands and boots in Qt Quick. The PNG is only the tray/window icon. Click **Settings → Preview moves** to see a short sequence of gestures. Toggling **Pet animations** off freezes the motion while keeping state changes visible.
+
+- Move the pointer back and forth across the helmet without pressing to get a heart reaction. Click the sidebar robot to dance.
+- Drag the robot to fire its jets and release to land. Lock position prevents movement. Enable **Short walks when idle** to let it take a few steps and return. A hover interrupts its walk.
+- The pet blinks and looks toward a nearby cursor. Only its direction is used, without storing pointer positions. Five minutes of inactivity puts it to sleep.
+- Watch the visor during speech, the magnifying glass during search, the tablet during downloads, and the bottle during water reminders. A progress label below the feet shows download percentage. The animation is independent of any model download.
+
+A running instance locks the local database. Quit it from the tray before starting a different build. If the main executable is open during packaging, the build script uses dist/preview/JarvisMini to avoid interrupting your session.
+
 ## Hugging Face model picker
 
 Open **Models**, choose Qwen3 4B or Qwen3 1.7B, or type a public repository ID such as `Qwen/Qwen3-4B-GGUF`. Click **Find files** to request metadata. Choose a GGUF by filename and size, then click **Download**. Q4_K_M is listed first where available. File size is the transfer size. RAM needs and llama.cpp architecture support vary by model.
@@ -54,7 +65,7 @@ The direct ty command is the locked fallback for older uv versions that warn abo
 
 ## Preview limits
 
-- The character has hover, tilt and status indicators. The full animation set, onboarding, startup integration, installer and code signing are pending.
+- This preview covers the common pet gestures. Additional accessories, onboarding, startup integration, installer and code signing are pending.
 - Activity is estimated from Windows input idle time. Reading may look idle. Time stops accruing after 60 seconds of inactivity. Five minutes away resets the stretch and eye timers. Wellness intervals restart when the app restarts. Custom reminders persist. Reminders run only while the companion is running.
 - Filename search is on demand. Full indexing, advanced filters, recurring custom schedules and rich progress views are pending.
 - Verify actual inference speed, speech quality, idle resources, DPI, multi-monitor behavior and keyboard shortcuts on the target machine. The automated tests use synthetic files, simulated model responses and an offscreen desktop.

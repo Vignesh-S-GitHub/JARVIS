@@ -31,12 +31,16 @@ def test_windows(tmp_path, monkeypatch):
     engine.rootContext().setContextProperty("host", host)
     engine.load(QUrl.fromLocalFile(str(HERE / "Main.qml")))
     host.publish()
+    assert engine.rootObjects(), errors
     root = engine.rootObjects()[0]
     host.change("size", 112)
     assert host.p.size == 112
     assert root.property("width") == 112
     assert isinstance(root, QQuickWindow)
     QTest.qWait(100)
+    pet = root.findChild(QObject, "companion")
+    assert pet is not None
+    check_pet(host, root, pet)
     QTest.mouseClick(
         root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(55, 55)
     )
@@ -115,6 +119,7 @@ def test_windows(tmp_path, monkeypatch):
     host.action("test")
     QTest.qWait(80)
     assert host.current
+    assert pet.property("activity") == "water"
     bubble = next(w for w in app.allWindows() if w.isVisible() and w.width() == 345)
     assert isinstance(bubble, QQuickWindow)
     if os.getenv("JARVIS_PREVIEW"):
@@ -123,3 +128,49 @@ def test_windows(tmp_path, monkeypatch):
         host.resolve("dismissed", 0)
     host.close()
     assert not errors
+
+
+def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
+    host.timer.stop()
+    assert pet.property("activity") == "wave"
+    first = root.grabWindow()
+    QTest.qWait(220)
+    assert root.grabWindow() != first
+    for x in (22, 78, 25, 80):
+        QTest.mouseMove(root, QPoint(x, 38))
+        QTest.qWait(20)
+    assert pet.property("activity") == "pet"
+    QTest.mousePress(
+        root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(45, 55)
+    )
+    QTest.mouseMove(root, QPoint(64, 55))
+    QTest.qWait(100)
+    assert pet.property("activity") == "drag"
+    QTest.mouseRelease(
+        root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(64, 55)
+    )
+    assert pet.property("activity") == "land"
+    QTest.qWait(510)
+    for job, expected in (
+        ("Thinking", "think"),
+        ("Searching", "search"),
+        ("Downloading", "download"),
+    ):
+        host.busy = job
+        host.publish()
+        assert pet.property("activity") == expected
+    host.busy = ""
+    host.publish()
+    pet.setProperty("demo", True)
+    pet.setProperty("demoIndex", 11)
+    assert pet.property("activity") == "water"
+    pet.setProperty("demo", False)
+    host.change("motion", False)
+    QTest.qWait(140)
+    start = pet.property("clock")
+    QTest.qWait(100)
+    assert pet.property("clock") == start
+    host.change("motion", True)
+    host.change("roam", True)
+    assert host.p.roam
+    host.change("roam", False)

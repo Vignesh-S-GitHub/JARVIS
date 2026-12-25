@@ -15,6 +15,7 @@ class Preferences(BaseModel):
     x: int | None = None
     y: int | None = None
     motion: bool = True
+    roam: bool = False
     top: bool = True
     locked: bool = False
     speech: bool = False

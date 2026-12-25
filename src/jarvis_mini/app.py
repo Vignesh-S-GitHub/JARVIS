@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     QLockFile,
     QObject,
     QPoint,
+    QPointF,
     QRunnable,
     QThreadPool,
     QTimer,
@@ -152,6 +153,7 @@ class Host(QObject):
         self.mic: QAudioSource | None = None
         self.buffer = QBuffer(self)
         self.current = 0
+        self.failed = False
         self.hidden = 0.0
         self.click_through = False
         self.shortcuts = None
@@ -213,7 +215,17 @@ class Host(QObject):
             )
         ):
             r = self.app.primaryScreen().availableGeometry()
-            p.x, p.y = r.right() - p.size - 36, r.bottom() - p.size - 36
+            p.x, p.y = r.right() - p.size - 36, r.bottom() - p.size - 44
+        screen = next(
+            (
+                rect
+                for rect in rects
+                if rect.contains(QPoint(p.x + p.size // 2, p.y + p.size // 2))
+            ),
+            rects[0],
+        )
+        p.x = max(screen.left(), min(p.x, screen.right() - p.size + 1))
+        p.y = max(screen.top(), min(p.y, screen.bottom() - int(p.size * 1.05) - 20))
         self.publish()
 
     @Slot(int, int)
@@ -221,6 +233,21 @@ class Host(QObject):
         self.p.x, self.p.y = x, y
         self.snap()
         self.store.save()
+
+    @Slot(result=QPointF)
+    def lookOffset(self) -> QPointF:
+        # Read only the current pointer direction near the pet. No input history.
+        if self.p.x is None or self.p.y is None:
+            return QPointF()
+        delta = QCursor.pos() - QPoint(
+            self.p.x + self.p.size // 2, self.p.y + self.p.size // 3
+        )
+        if delta.manhattanLength() > self.p.size * 4:
+            return QPointF()
+        return QPointF(
+            max(-1, min(1, delta.x() / self.p.size)),
+            max(-1, min(1, delta.y() / self.p.size)),
+        )
 
     @Slot()
     def publish(self) -> None:
@@ -244,6 +271,11 @@ class Host(QObject):
             else "",
             visible=self.hidden <= now and not self.covered,
             sleeping=self.idle >= 300,
+            failed=self.failed,
+            speaking=bool(
+                self.utterance
+                and self.utterance.state() == QTextToSpeech.State.Speaking
+            ),
             job=self.busy,
             recording=self.mic is not None,
             results=[
@@ -316,6 +348,7 @@ class Host(QObject):
             "eyes",
             "stretch",
             "motion",
+            "roam",
             "size",
             "locked",
             "speech",
@@ -511,6 +544,11 @@ class Host(QObject):
     @Slot(object)
     def finished(self, result: object) -> None:
         job = self.busy
+        self.failed = (
+            result is None
+            or self.engine.stop.is_set()
+            or (job in ("Finding models", "Downloading") and isinstance(result, str))
+        )
         self.busy = ""
         if self.engine.stop.is_set():
             self.message = "Stopped."
@@ -609,6 +647,7 @@ class Host(QObject):
         if self.p.speech:
             if not self.utterance:
                 self.utterance = QTextToSpeech(self)
+                self.utterance.stateChanged.connect(self.publish)
             self.utterance.say(text[:800])
         self.publish()
 
@@ -777,6 +816,9 @@ def run(home: Path, smoke: bool = False) -> int:
     engine.rootContext().setContextProperty("host", host)
     engine.load(QUrl.fromLocalFile(str(HERE / "Main.qml")))
     if not engine.rootObjects():
+        host.close()
+        lock.unlock()
+        logger.remove()
         return 1
     host.refresh_models()
     host.tick()

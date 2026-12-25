@@ -30,7 +30,7 @@ Window {
     readonly property color edge: "#29415f"
     color: "transparent"
     width: s.size
-    height: s.size + 12
+    height: Math.ceil(s.size * 1.05) + (badge.visible ? 20 : 0)
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | (s.passthrough ? Qt.WindowTransparentForInput : 0) | (s.top ? Qt.WindowStaysOnTopHint : 0)
     visible: s.visible
     title: "JARVIS Mini"
@@ -38,7 +38,7 @@ Window {
         locate()
 
     function locate() {
-        if (!drag.pressed && s.x !== undefined) {
+        if (!drag.pressed && !stroll.running && s.x !== undefined) {
             x = s.x;
             y = s.y;
         }
@@ -86,7 +86,14 @@ Window {
                 library.currentIndex = Math.max(0, library.find(data.modelName));
             if (JSON.stringify(buddy.matches) !== JSON.stringify(data.results))
                 buddy.matches = data.results;
+            let previous = buddy.s;
             buddy.s = data;
+            if (previous.job && !data.job)
+                avatar.react(data.failed ? "oops" : "celebrate", 1500);
+            if (previous.sleeping && !data.sleeping)
+                avatar.react("stretch", 1900);
+            if (!data.visible || !data.motion || !data.roam || data.locked)
+                buddy.stopWalk();
             buddy.locate();
         }
         function onShowPage(name) {
@@ -97,6 +104,7 @@ Window {
         }
         function onReply(text) {
             buddy.stream = "";
+            avatar.react("speak", 1450);
             chats.append({
                 mine: false,
                 body: text
@@ -115,51 +123,89 @@ Window {
             }
         }
     }
-    Image {
+    Pet {
         id: avatar
-        source: "buddy.png"
-        sourceSize: Qt.size(512, 512)
         width: parent.width
-        height: width
-        y: 6
-        smooth: true
-        mipmap: true
-        fillMode: Image.PreserveAspectFit
-        opacity: s.sleeping ? 0.68 : 1
-        rotation: !s.motion ? 0 : drag.pressed ? -9 : drag.containsMouse ? 5 : 0
-        Behavior on rotation {
-            NumberAnimation {
-                duration: 180
-            }
-        }
-        SequentialAnimation on y {
-            running: s.motion && !s.sleeping && buddy.visible && !drag.pressed
-            loops: Animation.Infinite
-            NumberAnimation {
-                to: 1
-                duration: 1500
-                easing.type: Easing.InOutSine
-            }
-            NumberAnimation {
-                to: 10
-                duration: 1500
-                easing.type: Easing.InOutSine
+        height: width * 1.05
+        stateData: buddy.s
+        playing: buddy.visible
+        held: drag.pressed && drag.moved
+        hovered: drag.containsMouse
+        pointer: Qt.point(drag.mouseX, drag.mouseY)
+        reminder: buddy.alertText
+        percent: progress.value
+        roaming: stroll.running
+    }
+    property real walkOffset: 0
+    onWalkOffsetChanged: if (!drag.pressed && s.x !== undefined)
+        buddy.x = s.x + Math.round(walkOffset)
+    Timer {
+        running: buddy.visible && s.motion && !!s.roam && !s.locked && !drag.pressed && !avatar.demo
+        interval: 6400
+        repeat: true
+        onTriggered: {
+            if (avatar.activity !== "idle")
+                return;
+            let start = buddy.screen.virtualX;
+            let edge = start + buddy.screen.width - buddy.width;
+            let distance = Math.min(130, buddy.width * 1.2);
+            let direction = buddy.x - start > edge - buddy.x ? -1 : 1;
+            if (buddy.x + direction * distance >= start && buddy.x + direction * distance <= edge) {
+                outward.to = direction * distance;
+                stroll.start();
+                interval = 18000;
             }
         }
     }
+    SequentialAnimation {
+        id: stroll
+        NumberAnimation {
+            id: outward
+            target: buddy
+            property: "walkOffset"
+            duration: 1600
+            easing.type: Easing.InOutSine
+        }
+        NumberAnimation {
+            target: buddy
+            property: "walkOffset"
+            to: 0
+            duration: 1600
+            easing.type: Easing.InOutSine
+        }
+    }
+    function stopWalk() {
+        if (!stroll.running)
+            return;
+        stroll.stop();
+        let here = buddy.x;
+        walkOffset = 0;
+        host.move(here, buddy.y);
+    }
+    Connections {
+        target: avatar
+        function onActivityChanged() {
+            if (avatar.activity !== "walk")
+                buddy.stopWalk();
+        }
+    }
     Rectangle {
-        visible: !!(s.focus || s.job || s.recording || s.sleeping)
+        id: badge
+        visible: !!(s.focus || s.job || s.recording || avatar.demo)
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
+        y: avatar.height
         color: panel
-        radius: 10
-        width: stateText.width + 14
-        height: 22
+        radius: 9
+        width: Math.min(parent.width, stateText.implicitWidth + 12)
+        height: 18
         Txt {
             id: stateText
             anchors.centerIn: parent
-            text: s.recording ? "Listening" : s.job || s.focus || "Z z"
+            width: parent.width - 6
+            horizontalAlignment: Text.AlignHCenter
+            text: s.recording ? "Listening" : avatar.demo ? avatar.activity : s.job === "Downloading" ? progress.value + "%" : s.job || s.focus || ""
             font.pixelSize: 11
+            elide: Text.ElideRight
             color: cyan
         }
     }
@@ -176,6 +222,9 @@ Window {
         property point start
         property bool moved: false
         onPressed: mouse => {
+            buddy.stopWalk();
+            if (mouse.button === Qt.LeftButton && s.motion)
+                avatar.demo = false;
             moved = false;
             start = Qt.point(mouse.x, mouse.y);
             if (mouse.button === Qt.RightButton)
@@ -186,6 +235,10 @@ Window {
             }
         }
         onPositionChanged: mouse => {
+            if (!pressed)
+                avatar.touch(mouse.x, mouse.y);
+            if (pressed && !s.locked)
+                avatar.momentum = Math.min(1, Math.max(-1, (mouse.x - start.x) / 12));
             if (!s.locked && pressedButtons & Qt.LeftButton && (moved || Math.abs(mouse.x - start.x) + Math.abs(mouse.y - start.y) > 5)) {
                 moved = true;
                 buddy.x += mouse.x - start.x;
@@ -198,8 +251,10 @@ Window {
             if (mouse.button === Qt.LeftButton) {
                 if (moved)
                     host.move(buddy.x, buddy.y);
-                else
+                else {
+                    avatar.react("wave", 1600);
                     click.restart();
+                }
             }
         }
         onCanceled: host.stop_audio()
@@ -388,7 +443,10 @@ Window {
                 Btn {
                     text: "Done"
                     primary: true
-                    onClicked: host.resolve("done", 0)
+                    onClicked: {
+                        host.resolve("done", 0);
+                        avatar.react("celebrate", 1800);
+                    }
                 }
                 Btn {
                     text: "Snooze 10 min"
@@ -438,13 +496,24 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 8
-                    Image {
-                        source: "buddy.png"
-                        sourceSize: Qt.size(220, 220)
+                    Pet {
+                        objectName: "sidebarPet"
                         Layout.preferredWidth: 88
-                        Layout.preferredHeight: 88
+                        Layout.preferredHeight: 92
                         Layout.alignment: Qt.AlignHCenter
-                        fillMode: Image.PreserveAspectFit
+                        stateData: buddy.s
+                        playing: dash.visible && dash.visibility !== Window.Minimized
+                        held: false
+                        hovered: false
+                        pointer: Qt.point(0, 0)
+                        reminder: buddy.alertText
+                        percent: progress.value
+                        activity: avatar.activity
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: avatar.react("dance", 1900)
+                        }
                     }
                     Heading {
                         text: "JARVIS Mini"
@@ -1045,8 +1114,25 @@ Window {
                                 pref: "top"
                             }
                             SwitchRow {
-                                label: "Gentle motion"
+                                label: "Pet animations"
                                 pref: "motion"
+                            }
+                            RowLayout {
+                                Hint {
+                                    text: "Move across the helmet to pet JARVIS. Drag to fly."
+                                }
+                                Btn {
+                                    text: avatar.demo ? "End preview" : "Preview moves"
+                                    primary: true
+                                    enabled: !!s.motion
+                                    onClicked: avatar.toggleDemo()
+                                }
+                            }
+                            SwitchRow {
+                                label: "Short walks when idle"
+                                pref: "roam"
+                                visible: s.roam !== undefined
+                                enabled: !!s.motion && !s.locked
                             }
                             SwitchRow {
                                 label: "Lock position"
