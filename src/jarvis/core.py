@@ -18,6 +18,7 @@ class Preferences(BaseModel):
     roam: bool = False
     top: bool = True
     locked: bool = False
+    controls: bool = False
     speech: bool = False
     fullscreen: bool = True
     water: int = Field(45, ge=0, le=240)

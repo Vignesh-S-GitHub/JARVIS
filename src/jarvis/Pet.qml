@@ -188,11 +188,10 @@ Canvas {
         let age = motion ? clock - entered : 0;
         let target = Robot.pose(activity, time, age, look, momentum);
         if (motion && activity === "idle") {
-            target.tilt += look.x * 5;
-            target.left += 0.1 * Math.sin(clock * 2);
-            target.right += 0.09 * Math.cos(clock * 2);
-            target.elbowR += 0.16 * Math.sin(clock * 2.2);
-            target.lean = Math.sin(clock * 1.8) * 2.4;
+            target.tilt += look.x * 1.2;
+            target.left = target.right = 0.38 + 0.038 * Math.sin(clock * 2);
+            target.elbowL = target.elbowR = -0.34 + 0.045 * Math.sin(clock * 2.2);
+            target.lean = 0;
         }
         joints = Robot.approach(motion ? joints : null, target, dt);
         blinking = motion && clock >= blinkAt;

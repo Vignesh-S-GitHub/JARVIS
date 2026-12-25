@@ -8,8 +8,8 @@ const cyan = "#55f6ff"
 
 function pose(mode, t, age, look, lean) {
     const wave = Math.sin(t * 3.2), beat = Math.sin(t * 9)
-    const p = {x:0, y:0, neck:wave*1.35, tilt:wave*1.5, lean:0,
-        gaze:look.x, pitch:look.y, left:0.32, right:0.32, elbowL:-0.25, elbowR:-0.25,
+    const p = {x:0, y:0, neck:wave*0.92, tilt:wave*0.4, lean:0,
+        gaze:look.x, pitch:look.y, left:0.38, right:0.38, elbowL:-0.34, elbowR:-0.34,
         hipL:0.24, hipR:0.24, kneeL:-0.17, kneeR:-0.17, jets:0, open:0, palm:0}
     switch (mode) {
     case "curious":
@@ -138,7 +138,8 @@ function leg(c,p,side,t) {
     }
     box(c,side*2-15,-3,30,11,5,metal(c,steel,-2,10),ink)
     box(c,side*2-15,-9,30,14,7,metal(c,red,-9,14),ink)
-    curve(c,-8,-4,-5,-7,2,-6,"#ffd0ab",2)
+    curve(c,side*10,-4,side*7,-7,0,-6,"#ffd0ab",1.6)
+    curve(c,side*12,4,side*2,6,-side*9,4,"#ffbe4f",1.7)
     c.restore()
 }
 
@@ -155,7 +156,7 @@ function hand(c,open) {
 
 function arm(c,p,side,mode,t) {
     const shoulder=side<0?p.left:p.right, elbow=side<0?p.elbowL:p.elbowR
-    c.save(); c.translate(100+side*29,120)
+    c.save(); c.translate(100+side*31,120)
     c.rotate(-side*shoulder)
     box(c,-7,2,14,21,5,metal(c,steel,0,20),ink)
     oval(c,0,1,13,12,metal(c,red,-10,22),ink)
@@ -180,24 +181,33 @@ function arm(c,p,side,mode,t) {
         curve(c,-11,0,-9,-10,0,-11,"#ffffff",3)
         oval(c,14,22,8,8,metal(c,steel,14,16),ink)
     }else{
+        c.scale(side,1)
         hand(c,side<0 && mode==="wave"?0:p.palm)
     }
     c.restore()
 }
 
 function torso(c,color,t) {
-    box(c,77,128,46,29,11,metal(c,steel,128,29),ink)
-    polygon(c,[76,139,124,139,118,153,82,153],metal(c,red,139,14),ink)
-    polygon(c,[67,111,133,111,124,137,100,145,76,137],metal(c,red,111,34),ink)
-    curve(c,77,118,100,133,123,118,"#f7b545",4)
-    polygon(c,[85,127,93,115,107,115,115,127,107,140,93,140],metal(c,gold,115,25),ink)
-    polygon(c,[90,127,95,119,105,119,110,127,105,136,95,136],color,"#12304b")
-    oval(c,100,127,5+Math.sin(t*5),5+Math.sin(t*5),"#ffffffb0")
+    box(c,77,128,46,29,10,metal(c,steel,128,29),ink)
+    polygon(c,[74,140,126,140,120,154,110,158,90,158,80,154],metal(c,red,140,18),ink)
+    polygon(c,[88,146,112,146,107,155,93,155],metal(c,gold,146,10),ink)
+    polygon(c,[71,109,129,109,126,135,114,145,86,145,74,135],metal(c,red,109,36),ink)
+    for(let side of [-1,1]) {
+        c.save(); c.translate(100,128); c.scale(side,1)
+        polygon(c,[8,-9,25,-17,23,-11,13,-3],metal(c,gold,-17,14),"#751323")
+        curve(c,14,10,19,8,21,4,"#ff8370",1.5)
+        c.restore()
+    }
+    polygon(c,[85,128,92.5,115,107.5,115,115,128,107.5,141,92.5,141],metal(c,gold,115,26),ink)
+    polygon(c,[89,128,94.5,118.5,105.5,118.5,111,128,105.5,137.5,94.5,137.5],color,"#12304b")
+    oval(c,100,128,7,7,"#a5ffff")
+    oval(c,100,128,4+Math.sin(t*5),4+Math.sin(t*5),"white")
 }
 function face(c,p,mode,t,blink,color) {
     c.save()
-    c.translate(100+p.gaze*3,63+p.neck)
+    c.translate(100+p.gaze*1.3,62+p.neck)
     c.rotate(p.tilt*Math.PI/180)
+    c.scale(0.88,1)
     for(let side of [-1,1]){
         oval(c,side*56,2,15,23,metal(c,red,-20,44),ink)
         oval(c,side*61,1,10,19,metal(c,gold,-18,38),ink)
@@ -207,27 +217,26 @@ function face(c,p,mode,t,blink,color) {
             box(c,side*67-2,-8,4,15,2,cyan)
         }
     }
-    const shell=metal(c,red,-49,99)
-    c.beginPath()
-    c.moveTo(-60,4)
-    c.bezierCurveTo(-60,-33,-33,-49,0,-49)
-    c.bezierCurveTo(33,-49,60,-33,60,4)
-    c.bezierCurveTo(60,40,32,49,0,49)
-    c.bezierCurveTo(-32,49,-60,40,-60,4)
-    finish(c,shell,ink,2.6)
-    curve(c,-47,-25,-34,-43,-8,-45,"#ffe3c7",3)
-    curve(c,26,-39,42,-33,48,-22,"#ffb4a8",2)
-    polygon(c,[-17,-46,-10,-29,10,-29,17,-46,0,-48],metal(c,gold,-48,20),"#942528")
-    curve(c,-32,39,0,51,32,39,"#ff6765",2)
-    c.translate(p.gaze*4,5+p.pitch*2)
-    box(c,-53,-34,106,70,32,metal(c,["#ff696a","#711326","#731124","#ff5b52"],-34,70),ink)
-    box(c,-50,-31,100,64,30,metal(c,["#283956","#101d3a","#071329","#142844"],-31,64),"#170f23")
-    curve(c,-42,-15,-36,-27,-17,-27,"#6c88a6",2)
-    curve(c,32,25,42,21,44,12,"#315477",2)
-    c.translate(3.2*p.gaze,3*p.pitch)
+    // Rounded helmet sides and a level jaw keep the face centered over the core.
+    box(c,-60,-49,120,98,35,metal(c,red,-49,98),ink)
+    box(c,-57,-46,114,92,33,null,"#ff7364")
+    for(let side of [-1,1]) {
+        c.save(); c.scale(side,1)
+        curve(c,24,-44,45,-43,52,-25,"#ffd4ac",2.1)
+        curve(c,32,42,47,38,52,26,"#7e1325",2)
+        c.restore()
+    }
+    polygon(c,[-15,-48,-10,-34,10,-34,15,-48],metal(c,gold,-48,15),"#861526")
+    curve(c,-11,-46,0,-47,11,-46,"#fff8b9",1.6)
+    c.translate(p.gaze*1.7,4+p.pitch)
+    box(c,-53,-36,106,73,26,metal(c,["#780b22","#400822","#711427","#ff7869"],-36,73),ink)
+    box(c,-50,-33,100,67,24,metal(c,["#35486a","#14213f","#08132c","#172e4a"],-33,67),"#170f23")
+    curve(c,-44,-14,-41,-29,-21,-29,"#88a6c4",1.8)
+    curve(c,30,29,43,26,45,14,"#315477",1.8)
+    c.translate(3*p.gaze,3*p.pitch)
     const happy=["wave","dance","celebrate","pet","stretch","water"].includes(mode)
     for(let side of [-1,1]){
-        const x=side*22
+        const x=side*23
         if(mode==="sleep" || blink){
             curve(c,x-10,0,x,7,x+10,0,color,4)
         }else if(happy){
@@ -236,10 +245,11 @@ function face(c,p,mode,t,blink,color) {
         }else{
             const h=mode==="focus"?7:mode==="curious" && side===1?14:11
             oval(c,x,-2,13,h+3,"#0cdfff35")
-            oval(c,x,-2,9,h,"#155c99",color,3)
-            oval(c,x+2*p.gaze,-2+2*p.pitch,5.8,h*0.7,"#03142f")
+            oval(c,x,-2,11,h,"#107fa7",color,2.6)
+            oval(c,x+2*p.gaze,-2+2*p.pitch,7.9,h*0.78,"#03142f")
             oval(c,x-2+p.gaze,-5+p.pitch,3,3,"white")
-            curve(c,x-6,-17+side*2,x,-21,x+7,-17-side*2,color,2)
+            oval(c,x+4,2,1.5,1.5,"#77ecff")
+            curve(c,x-7,-17-side,x,-21,x+7,-17+side,color,1.8)
         }
     }
     if(mode==="speak" || mode==="listen"){

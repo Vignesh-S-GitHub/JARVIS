@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis_mini.core import Store, allowed, parse_reminder, search
+from jarvis.core import Store, allowed, parse_reminder, search
 
 
 @pytest.fixture

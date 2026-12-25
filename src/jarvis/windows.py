@@ -14,7 +14,7 @@ class Shortcuts(QAbstractNativeEventFilter):
         self.registered: dict[int, str] = {}
         for key, name in {
             "J": "summon",
-            "F": "Files",
+            "F": "Voice",
             "H": "toggle",
             "D": "pause",
         }.items():

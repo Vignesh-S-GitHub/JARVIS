@@ -10,11 +10,11 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from jarvis_mini.app import HERE, Host
+from jarvis.app import HERE, Host
 
 
 def test_windows(tmp_path, monkeypatch):
-    monkeypatch.setattr("jarvis_mini.app.inactivity", lambda: 0)
+    monkeypatch.setattr("jarvis.app.inactivity", lambda: 0)
     app = QApplication.instance() or QApplication([])
     assert isinstance(app, QApplication)
     for font in ("segoeui.ttf", "segoeuib.ttf", "seguisb.ttf"):
@@ -52,13 +52,34 @@ def test_windows(tmp_path, monkeypatch):
     assert len(host.store.pending()) == 2
     host.p.folder = str(tmp_path)
     (tmp_path / "Report.pdf").touch()
-    host.find("Report")
+    host.start("Transcribing", lambda: "Jarvis, find report.")
     for _ in range(100):
         QTest.qWait(10)
         if not host.busy:
             break
-    assert len(host.results) == 1
-    for name in ("Chat", "Wellness", "Files", "Models", "Settings"):
+    assert host.results == [tmp_path / "Report.pdf"]
+    opened = []
+    monkeypatch.setattr(os, "startfile", opened.append)
+    host.execute_voice("Open result one.")
+    assert opened == host.results
+    calls = []
+
+    def gesture(g, target):
+        calls.append((g.value, target))
+        return "Done."
+
+    monkeypatch.setattr("jarvis.app.control.perform", gesture)
+    host.target = 42
+    host.execute_voice("click")
+    assert not calls
+    host.change("controls", True)
+    host.target = 42
+    host.execute_voice("Jarvis, press tab.")
+    host.execute_voice("Click")
+    assert calls == [("tab", 42)]
+    host.change("controls", False)
+    host.action("forget")
+    for name in ("Commands", "Wellness", "Models", "Settings"):
         host.action(name)
         QTest.qWait(120)
         assert root.property("page") == name
@@ -70,7 +91,7 @@ def test_windows(tmp_path, monkeypatch):
 
     import httpx
 
-    from jarvis_mini import hub
+    from jarvis import hub
 
     content = b"GGUF" + b"fixture"
     sha = hashlib.sha256(content).hexdigest()

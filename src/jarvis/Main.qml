@@ -20,8 +20,10 @@ Window {
             voiceName: "",
             status: ""
         })
-    property string page: "Chat"
+    property string page: "Commands"
     property string alertText: ""
+    property string responseBadge: ""
+    Timer { id: feedbackTimeout; interval: 2300; onTriggered: buddy.responseBadge = "" }
     property string stream: ""
     property var matches: []
     readonly property color cyan: "#4ae8f4"
@@ -33,7 +35,7 @@ Window {
     height: Math.ceil(s.size * 1.05) + (badge.visible ? 20 : 0)
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | (s.passthrough ? Qt.WindowTransparentForInput : 0) | (s.top ? Qt.WindowStaysOnTopHint : 0)
     visible: s.visible
-    title: "JARVIS Mini"
+    title: "JARVIS"
     onVisibleChanged: if (visible)
         locate()
 
@@ -48,7 +50,7 @@ Window {
         dash.show();
         dash.raise();
         dash.requestActivate();
-        if (page === "Chat")
+        if (page === "Commands")
             input.forceActiveFocus();
         if (page === "Files")
             query.forceActiveFocus();
@@ -104,6 +106,8 @@ Window {
         }
         function onReply(text) {
             buddy.stream = "";
+            buddy.responseBadge = text.length < 14 ? text : "See commands";
+            feedbackTimeout.restart();
             avatar.react("speak", 1450);
             chats.append({
                 mine: false,
@@ -115,12 +119,7 @@ Window {
             chatView.positionViewAtEnd();
         }
         function onTranscript(text) {
-            if (text.startsWith("file:"))
-                query.text = text.slice(5);
-            else {
-                input.text = text;
-                input.forceActiveFocus();
-            }
+            chats.append({mine: true, body: text});
         }
     }
     Pet {
@@ -191,7 +190,7 @@ Window {
     }
     Rectangle {
         id: badge
-        visible: !!(s.focus || s.job || s.recording || avatar.demo)
+        visible: !!(s.focus || s.job || s.recording || avatar.demo || buddy.responseBadge)
         anchors.horizontalCenter: parent.horizontalCenter
         y: avatar.height
         color: panel
@@ -203,7 +202,7 @@ Window {
             anchors.centerIn: parent
             width: parent.width - 6
             horizontalAlignment: Text.AlignHCenter
-            text: s.recording ? "Listening" : avatar.demo ? avatar.activity : s.job === "Downloading" ? progress.value + "%" : s.job || s.focus || ""
+            text: s.recording ? "Listening" : avatar.demo ? avatar.activity : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
             font.pixelSize: 11
             elide: Text.ElideRight
             color: cyan
@@ -212,7 +211,7 @@ Window {
     Timer {
         id: click
         interval: 260
-        onTriggered: buddy.openPage("Chat")
+        onTriggered: buddy.openPage("Commands")
     }
     MouseArea {
         id: drag
@@ -230,7 +229,6 @@ Window {
             if (mouse.button === Qt.RightButton)
                 host.action("menu");
             if (mouse.button === Qt.MiddleButton) {
-                buddy.openPage("Chat");
                 host.record();
             }
         }
@@ -465,7 +463,7 @@ Window {
     Window {
         id: dash
         transientParent: null
-        title: "JARVIS Mini"
+        title: "JARVIS"
         width: Math.min(880, Screen.desktopAvailableWidth - 40)
         height: Math.min(630, Screen.desktopAvailableHeight - 60)
         minimumWidth: 710
@@ -516,17 +514,17 @@ Window {
                         }
                     }
                     Heading {
-                        text: "JARVIS Mini"
+                        text: "JARVIS"
                         Layout.alignment: Qt.AlignHCenter
                         Layout.bottomMargin: 14
                     }
                     Repeater {
-                        model: ["Chat", "Files", "Wellness", "Models", "Settings"]
+                        model: ["Commands", "Wellness", "Models", "Settings"]
                         Btn {
                             required property string modelData
                             Layout.fillWidth: true
                             primary: page === modelData
-                            text: modelData === "Files" ? "Find files" : modelData
+                            text: modelData
                             onClicked: buddy.openPage(modelData)
                         }
                     }
@@ -549,7 +547,7 @@ Window {
                 spacing: 16
                 RowLayout {
                     Txt {
-                        text: page === "Files" ? "Find files" : page === "Models" ? "Model manager" : page
+                        text: page === "Models" ? "Model manager" : page
                         font.pixelSize: 29
                         font.bold: true
                         Layout.fillWidth: true
@@ -567,7 +565,7 @@ Window {
                 }
                 Rule {}
                 StackLayout {
-                    currentIndex: ["Chat", "Files", "Wellness", "Models", "Settings"].indexOf(page)
+                    currentIndex: ["Commands", "Wellness", "Models", "Settings"].indexOf(page)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     ColumnLayout {
@@ -602,10 +600,10 @@ Window {
                                 visible: chats.count === 0
                                 height: visible ? implicitHeight : 0
                                 Heading {
-                                    text: "How can I help?"
+                                    text: "Give a command"
                                 }
                                 Txt {
-                                    text: "Try a command or import a local model for conversation."
+                                    text: "Press Ctrl+Alt+F to speak from any app. Press again to run."
                                     color: muted
                                     width: parent.width
                                     wrapMode: Text.Wrap
@@ -654,10 +652,30 @@ Window {
                                 text: buddy.stream
                             }
                         }
+                        ListView {
+                            visible: buddy.matches.length > 0 && chats.count > 0
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: visible ? 104 : 0
+                            clip: true
+                            model: buddy.matches
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: RowLayout {
+                                required property var modelData
+                                required property int index
+                                width: ListView.view.width - 14
+                                Hint {
+                                    text: (index+1) + ".  " + modelData.name + "   ·   " + modelData.folderName
+                                    maximumLineCount: 1
+                                    elide: Text.ElideMiddle
+                                }
+                                Btn { text: "Folder"; onClicked: host.open_result(index,true) }
+                                Btn { text: "Open"; onClicked: host.open_result(index,false) }
+                            }
+                        }
                         RowLayout {
                             Field {
                                 id: input
-                                placeholderText: "Ask JARVIS"
+                                placeholderText: "Enter a command"
                                 onAccepted: buddy.send()
                             }
                             Btn {
@@ -668,100 +686,14 @@ Window {
                                 onCanceled: host.stop_audio()
                             }
                             Btn {
-                                text: "Send"
+                                text: "Run"
                                 primary: true
                                 enabled: !s.job && !s.recording
                                 onClicked: buddy.send()
                             }
                         }
                         Hint {
-                            text: "Hold to dictate, then review before sending. Chat stays in this session."
-                        }
-                    }
-                    ColumnLayout {
-                        spacing: 12
-                        RowLayout {
-                            Hint {
-                                text: s.folder || "Choose a folder to allow filename search."
-                                maximumLineCount: 2
-                                elide: Text.ElideMiddle
-                            }
-                            Btn {
-                                text: "Choose folder"
-                                enabled: !s.job
-                                onClicked: host.action("folder")
-                            }
-                        }
-                        RowLayout {
-                            Field {
-                                id: query
-                                placeholderText: "Filename or extension"
-                                onAccepted: host.find(text)
-                            }
-                            Btn {
-                                text: "Search"
-                                primary: true
-                                enabled: !!s.folder && !!query.text.trim() && !s.job
-                                onClicked: host.find(query.text)
-                            }
-                        }
-                        Hint {
-                            text: s.fileStatus || "Only names are searched. File contents stay private."
-                        }
-                        ListView {
-                            id: results
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            model: buddy.matches
-                            clip: true
-                            spacing: 6
-                            ScrollBar.vertical: ScrollBar {}
-                            delegate: Rectangle {
-                                required property var modelData
-                                required property int index
-                                width: results.width - 14
-                                height: 66
-                                radius: 10
-                                color: results.currentIndex === index ? "#145270" : "#12253c"
-                                Column {
-                                    anchors.centerIn: parent
-                                    width: parent.width - 28
-                                    spacing: 4
-                                    Txt {
-                                        width: parent.width
-                                        text: modelData.name
-                                        font.weight: 600
-                                        elide: Text.ElideMiddle
-                                    }
-                                    Txt {
-                                        width: parent.width
-                                        text: modelData.folderName
-                                        color: muted
-                                        font.pixelSize: 13
-                                        elide: Text.ElideMiddle
-                                    }
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: results.currentIndex = index
-                                }
-                            }
-                        }
-                        RowLayout {
-                            Item {
-                                Layout.fillWidth: true
-                            }
-                            Btn {
-                                text: "Open folder"
-                                enabled: results.currentIndex >= 0
-                                onClicked: host.open_result(results.currentIndex, true)
-                            }
-                            Btn {
-                                text: "Open file"
-                                primary: true
-                                enabled: results.currentIndex >= 0
-                                onClicked: host.open_result(results.currentIndex, false)
-                            }
+                            text: "Release to run a voice command. Say “find budget” then “open result one”."
                         }
                     }
                     ScrollView {
@@ -853,7 +785,7 @@ Window {
                                     text: "Add reminder"
                                     onClicked: {
                                         input.text = "Remind me to ";
-                                        buddy.openPage("Chat");
+                                        buddy.openPage("Commands");
                                     }
                                 }
                                 Btn {
@@ -950,7 +882,7 @@ Window {
                                         host.lookup(text)
                                 }
                                 Btn {
-                                    text: "Find files"
+                                    text: "List GGUFs"
                                     enabled: !!repo.text.trim() && !s.job
                                     onClicked: host.lookup(repo.text)
                                 }
@@ -1150,8 +1082,15 @@ Window {
                                 label: "Read replies aloud"
                                 pref: "speech"
                             }
+                            SwitchRow {
+                                label: "Voice mouse and keyboard control"
+                                pref: "controls"
+                            }
                             Hint {
-                                text: s.folder || "No search folder selected."
+                                text: "In the target app, press Ctrl+Alt+F before and after speaking. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Commands run immediately."
+                            }
+                            Hint {
+                                text: s.folder || "Search scope · Documents, Downloads and Desktop"
                             }
                             RowLayout {
                                 Btn {
@@ -1160,7 +1099,7 @@ Window {
                                     onClicked: host.action("folder")
                                 }
                                 Btn {
-                                    text: "Remove access"
+                                    text: "Use defaults"
                                     enabled: !!s.folder && !s.job
                                     onClicked: host.action("forget")
                                 }
@@ -1169,7 +1108,7 @@ Window {
                                 text: s.hotkeys ? "Ctrl + Alt +   " + s.hotkeys : "Global shortcuts unavailable"
                             }
                             Hint {
-                                text: "Drag to move. Click for chat. Double-click for Wellness. Right-click for quick actions."
+                                text: "Drag to move. Click for commands. Double-click for Wellness. Right-click for quick actions."
                             }
                         }
                     }

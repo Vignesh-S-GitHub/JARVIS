@@ -2,7 +2,7 @@
 param([ValidateSet('Both','Chat','Voice')][string]$Model='Both')
 
 $ErrorActionPreference='Stop'
-$folder=Join-Path $env:LOCALAPPDATA 'JarvisMini\models'
+$folder=Join-Path $env:LOCALAPPDATA 'Jarvis\models'
 function Get-JarvisModel($Repo,$Revision,$Name,$Hash){
     $file=Join-Path $folder $Name
     if (-not $PSCmdlet.ShouldProcess($file,'Download and verify model from Hugging Face')) {return}

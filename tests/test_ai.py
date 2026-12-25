@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from jarvis_mini.ai import Engine, local_tags
+from jarvis.ai import Engine, local_tags
 
 
 def test_ollama_selection():

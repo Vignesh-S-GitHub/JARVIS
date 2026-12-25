@@ -1,4 +1,4 @@
-"""Windows host for JARVIS Mini."""
+"""Windows host for JARVIS."""
 
 import ctypes as ct
 import os
@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRunnable,
+    QStandardPaths,
     QThreadPool,
     QTimer,
     QUrl,
@@ -35,7 +36,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
-from . import hub
+from . import control, hub
 from .ai import Engine, local_tags
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
 from .windows import Shortcuts
@@ -146,6 +147,8 @@ class Host(QObject):
         self.busy = ""
         self.history: list[dict] = []
         self.results: list[Path] = []
+        self.roots: list[Path] = []
+        self.target = 0
         self.file_status = ""
         self.tags: list[str] = []
         self.message = ""
@@ -175,8 +178,7 @@ class Host(QObject):
         self.menu = QMenu()
         for label, action in [
             ("Show buddy", "show"),
-            ("Open chat", "Chat"),
-            ("Find files", "Files"),
+            ("Commands", "Commands"),
             ("Wellness", "Wellness"),
             ("Model manager", "Models"),
             ("Settings", "Settings"),
@@ -190,7 +192,7 @@ class Host(QObject):
                 lambda checked=False, a=action: self.action(a)
             )
         self.tray.setContextMenu(self.menu)
-        self.tray.setToolTip("JARVIS Mini")
+        self.tray.setToolTip("JARVIS")
         self.tray.activated.connect(self.tray_click)
         if not smoke:
             self.tray.show()
@@ -201,7 +203,7 @@ class Host(QObject):
     def tray_click(self, why: QSystemTrayIcon.ActivationReason) -> None:
         if why == QSystemTrayIcon.ActivationReason.Trigger:
             self.action("show")
-            self.action("Chat")
+            self.action("Commands")
 
     @Slot()
     def snap(self) -> None:
@@ -351,6 +353,7 @@ class Host(QObject):
             "roam",
             "size",
             "locked",
+            "controls",
             "speech",
             "top",
             "fullscreen",
@@ -382,12 +385,21 @@ class Host(QObject):
         now = time.time()
         if name == "Models":
             self.refresh_models()
+        if name == "Voice":
+            if self.mic:
+                self.stop_audio()
+            elif not self.busy:
+                target = control.foreground()
+                self.record()
+                if self.mic and self.p.controls:
+                    self.target = target
+            return
         if name == "quit":
             self.app.quit()
             return
         if name == "summon":
             self.action("show")
-            self.action("Chat")
+            self.action("Commands")
             return
         if name == "toggle":
             name = "show" if self.hidden > now else "hide"
@@ -558,8 +570,8 @@ class Host(QObject):
                 self.hubStatus.emit("Stopped. Partial downloads are discarded.")
             if job == "Searching":
                 self.file_status, self.message = self.message, ""
-            if job == "Thinking":
-                self.reply.emit(self.message)
+            if job in ("Thinking", "Transcribing", "Searching"):
+                self.reply.emit(self.message or self.file_status)
         elif job in ("Finding models", "Downloading"):
             if isinstance(result, str):
                 self.hubStatus.emit(result)
@@ -584,43 +596,103 @@ class Host(QObject):
             }.get(job, "Try again.")
             if job == "Searching":
                 self.file_status, self.message = self.message, ""
-            if job == "Thinking":
-                self.reply.emit(self.message)
+            if job in ("Thinking", "Transcribing", "Searching"):
+                self.reply.emit(self.message or self.file_status)
         elif job == "Searching" and isinstance(result, tuple):
             self.results, limited = result
             self.file_status = (
                 "1 match" if len(self.results) == 1 else f"{len(self.results)} matches"
             ) + (" · Partial results" if limited else "")
+            names = " · ".join(
+                f"{i}. {file.name}" for i, file in enumerate(self.results[:5], 1)
+            )
+            self.respond(f"{self.file_status}  {names}".strip())
         elif job == "Checking Ollama" and isinstance(result, list):
             self.tags = result
             self.message = (
                 "Select a local model" if result else "No local models found."
             )
         elif job == "Transcribing":
-            self.transcript.emit(str(result))
+            self.execute_voice(str(result))
         elif job == "Thinking":
             self.history.append({"role": "assistant", "content": str(result)})
             self.history = self.history[-6:]
             self.respond(str(result))
         self.publish()
 
-    @Slot(str)
-    def find(self, query: str) -> None:
-        if not self.p.folder or self.busy or not query.strip():
-            return
-        root = Path(self.p.folder)
-        self.results.clear()
-        self.start(
-            "Searching", lambda: search(root, query.strip(), self.engine.stop.is_set)
+    def execute_voice(self, text: str) -> None:
+        target, self.target = self.target, 0
+        text = re.sub(
+            r"^(?:hey\s+)?jarvis[,.:!]?\s+", "", text.strip(), flags=re.IGNORECASE
         )
+        if not text:
+            self.message = "No speech detected."
+            return
+        gesture = control.parse(text)
+        if gesture:
+            self.message = (
+                control.perform(gesture, target)
+                if self.p.controls and target
+                else "Enable voice controls in Settings and use Ctrl+Alt+F in the target app."
+            )
+            self.reply.emit(self.message)
+            if self.message not in ("Done.", "Moved."):
+                self.showPage.emit("Commands")
+            return
+        self.transcript.emit(text)
+        self.ask(text)
+        if self.busy == "Thinking":
+            self.showPage.emit("Commands")
+
+    def find(self, query: str) -> None:
+        if self.busy or not query.strip():
+            return
+        locations = QStandardPaths.StandardLocation
+        self.roots = (
+            [Path(self.p.folder)]
+            if self.p.folder
+            else list(
+                dict.fromkeys(
+                    Path(path)
+                    for kind in (
+                        locations.DocumentsLocation,
+                        locations.DownloadLocation,
+                        locations.DesktopLocation,
+                    )
+                    if (path := QStandardPaths.writableLocation(kind))
+                    and Path(path).is_dir()
+                )
+            )
+        )
+        self.results.clear()
+        roots = self.roots
+
+        def lookup() -> tuple[list[Path], bool]:
+            if not roots:
+                raise FileNotFoundError
+            hits: list[Path] = []
+            deadline = time.monotonic() + 20
+
+            def stopped() -> bool:
+                return self.engine.stop.is_set() or time.monotonic() > deadline
+
+            for folder in roots:
+                found, limited = search(folder, query.strip(), stopped)
+                hits = list(dict.fromkeys(hits + found))
+                if limited or len(hits) >= 100:
+                    return hits[:100], True
+            return hits, False
+
+        self.start("Searching", lookup)
 
     @Slot(int, bool)
     def open_result(self, index: int, folder: bool) -> None:
-        if not self.p.folder or not 0 <= index < len(self.results):
+        if not 0 <= index < len(self.results):
+            self.respond("Choose a numbered match from the last search.")
             return
         path = self.results[index]
         try:
-            if not allowed(path, Path(self.p.folder)):
+            if not any(allowed(path, root) for root in self.roots):
                 raise FileNotFoundError
             if folder or path.suffix.lower() not in {
                 ".txt",
@@ -640,6 +712,7 @@ class Host(QObject):
                 os.startfile(path)
         except OSError:
             self.file_status = "Cannot open that result. Search again."
+            self.respond(self.file_status)
         self.publish()
 
     def respond(self, text: str) -> None:
@@ -668,16 +741,30 @@ class Host(QObject):
             self.respond(
                 "Try “Remind me to stretch in 20 minutes” or “Remind me to call at 7 pm”."
             )
-        elif cmd.startswith("find "):
-            self.showPage.emit("Files")
-            self.transcript.emit("file:" + text[5:])
-            if self.p.folder:
-                self.find(text[5:])
-            self.respond(
-                "Searching filenames."
-                if self.p.folder
-                else "Choose a folder to search."
+        elif m := re.fullmatch(
+            r"(?:find|locate|search(?: for)?) (?:my |the )?(?:files? (?:named |called )?)?(.+)",
+            cmd,
+        ):
+            self.showPage.emit("Commands")
+            self.find(m[1])
+        elif m := re.fullmatch(
+            r"(open|show folder)(?: (?:result|number|file))? (\d{1,3}|one|two|three|four|five|first|second|third|fourth|fifth)",
+            cmd,
+        ):
+            numbers: tuple[str, ...] = (
+                "one",
+                "two",
+                "three",
+                "four",
+                "five",
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "fifth",
             )
+            n = int(m[2]) if m[2].isdigit() else numbers.index(m[2]) % 5 + 1
+            self.open_result(n - 1, m[1] == "show folder")
         elif cmd in ("start focus", "start focus mode", "focus"):
             self.action("focus")
             self.respond("Your focus session is on the Wellness page.")
@@ -744,6 +831,10 @@ class Host(QObject):
     def record(self) -> None:
         if self.busy or self.mic:
             return
+        self.target = 0
+        self.message = ""
+        if self.utterance:
+            self.utterance.stop()
         if not self.p.whisper:
             self.message = "Choose a Whisper model to use voice."
             self.action("Models")
@@ -804,7 +895,7 @@ def run(home: Path, smoke: bool = False) -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(QIcon(str(HERE / "buddy.png")))
-    app.setApplicationName("JARVIS Mini")
+    app.setApplicationName("JARVIS")
     home.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(home / "instance.lock"))
     if not lock.tryLock(50):

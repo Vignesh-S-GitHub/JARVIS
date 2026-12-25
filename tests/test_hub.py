@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from jarvis_mini import hub
+from jarvis import hub
 
 BODY = b"GGUF" + b"\0" * 300000
 REVISION = "ab" * 20

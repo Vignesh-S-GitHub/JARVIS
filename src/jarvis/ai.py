@@ -21,7 +21,7 @@ BASE = (
 )
 RUNTIME = BASE / "runtime"
 OLLAMA = "http://127.0.0.1:11434"
-SYSTEM = "You are JARVIS Mini. Answer briefly and kindly. You are chat only. You cannot access files or perform actions. Never claim you performed an action."
+SYSTEM = "You are JARVIS. Answer briefly and kindly. You are chat only. You cannot access files or perform actions. Never claim you performed an action."
 
 
 def local_tags(client: httpx.Client) -> list[str]:
