@@ -41,10 +41,26 @@ def test_windows(tmp_path, monkeypatch):
     pet = root.findChild(QObject, "companion")
     assert pet is not None
     check_pet(host, root, pet)
-    QTest.mouseClick(
-        root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(55, 55)
-    )
-    QTest.qWait(350)
+    with monkeypatch.context() as local:
+        calls = []
+        local.setattr(host, "record", lambda: calls.append("voice"))
+        QTest.mouseClick(
+            root,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(55, 55),
+        )
+        QTest.qWait(app.doubleClickInterval() + 100)
+        assert calls == ["voice"]
+        QTest.mouseDClick(
+            root,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(55, 55),
+        )
+        QTest.qWait(app.doubleClickInterval() + 100)
+        assert calls == ["voice"]
+    QTest.qWait(100)
     assert any(w.isVisible() and w.width() > 600 for w in app.allWindows())
     host.ask("Remind me to test in 10 minutes")
     assert host.store.pending()[0]["title"] == "test"
@@ -91,24 +107,22 @@ def test_windows(tmp_path, monkeypatch):
     assert root.isVisible() and root.flags() & Qt.WindowType.WindowStaysOnTopHint
     dash.showNormal()
     assert root.findChild(QObject, "moveSelector").property("count") == 46
-    with monkeypatch.context() as local:
-        local.setattr("jarvis.app.fullscreen", lambda: True)
-        host.p.fullscreen = True
-        host.tick()
-        assert root.isVisible()
-        local.setattr("jarvis.app.control.foreground", lambda: 42)
-        actions = []
-        local.setattr(host, "record", lambda: actions.append("record"))
-        for x in (24, 56):
-            QTest.mouseClick(
-                root,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-                QPoint(x, 134),
-            )
-        assert actions == ["record", "record"]
-
-    for name in ("Commands", "Wellness", "Models", "Settings"):
+    popup = root.findChild(QQuickWindow, "actionBubble")
+    assert popup is not None
+    monkeypatch.setattr("jarvis.browser.launch", lambda url: "Chrome")
+    host.execute_voice("Open Chrome")
+    QTest.qWait(90)
+    assert popup.isVisible() and popup.property("message") == "Opening Chrome"
+    assert popup.y() + popup.height() <= root.y()
+    if os.getenv("JARVIS_PREVIEW"):
+        assert popup.grabWindow().save("build/Action.png")
+    host.move(10, 8)
+    QTest.qWait(50)
+    assert popup.x() >= root.x() + root.width()
+    host.execute_voice("Tell me a story")
+    assert popup.property("message").startswith("Unknown action")
+    assert not host.busy
+    for name in ("Wellness", "Settings"):
         host.action(name)
         QTest.qWait(120)
         assert root.property("page") == name
@@ -116,55 +130,6 @@ def test_windows(tmp_path, monkeypatch):
             win = next(w for w in app.allWindows() if w.isVisible() and w.width() > 600)
             assert isinstance(win, QQuickWindow)
             assert win.grabWindow().save(str(Path("build") / (name + ".png")))
-    import hashlib
-
-    import httpx
-
-    from jarvis import hub
-
-    content = b"GGUF" + b"fixture"
-    sha = hashlib.sha256(content).hexdigest()
-
-    def fixture(request):
-        if request.url.path.startswith("/api/"):
-            return httpx.Response(
-                200,
-                json={
-                    "sha": "a" * 40,
-                    "siblings": [
-                        {
-                            "rfilename": "sample.gguf",
-                            "size": len(content),
-                            "lfs": {"sha256": sha},
-                        }
-                    ],
-                },
-            )
-        return httpx.Response(200, content=content)
-
-    monkeypatch.setattr(
-        hub, "client", lambda: httpx.Client(transport=httpx.MockTransport(fixture))
-    )
-
-    def wait_for_job():
-        for _ in range(250):
-            if not host.busy:
-                break
-            QTest.qWait(10)
-        assert not host.busy
-
-    host.action("Models")
-    host.lookup("owner/repo")
-    wait_for_job()
-    files = root.findChild(QObject, "hubFiles")
-    assert files is not None and files.property("count") == 1
-    host.download("different/repo", 0)
-    assert not host.busy and not host.p.model
-    host.download("owner/repo", 0)
-    wait_for_job()
-    assert Path(host.p.model).read_bytes() == content
-    library = root.findChild(QObject, "library")
-    assert library is not None and library.property("count") == 1
     host.p.fullscreen = False
     host.action("test")
     QTest.qWait(80)
@@ -202,9 +167,8 @@ def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
     assert pet.property("activity") == "land"
     QTest.qWait(510)
     for job, expected in (
-        ("Thinking", "think"),
+        ("Transcribing", "process"),
         ("Searching", "search"),
-        ("Downloading", "download"),
     ):
         host.busy = job
         host.publish()

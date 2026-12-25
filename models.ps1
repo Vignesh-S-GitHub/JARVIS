@@ -1,6 +1,4 @@
 [CmdletBinding(SupportsShouldProcess)]
-param([ValidateSet('Both','Chat','Voice')][string]$Model='Both')
-
 $ErrorActionPreference='Stop'
 $folder=Join-Path $env:LOCALAPPDATA 'Jarvis\models'
 function Get-JarvisModel($Repo,$Revision,$Name,$Hash){
@@ -19,9 +17,4 @@ function Get-JarvisModel($Repo,$Revision,$Name,$Hash){
     Move-Item -LiteralPath $temp -Destination $file
     Write-Output "Verified $file"
 }
-if ($Model -ne 'Voice'){
-    Get-JarvisModel Qwen/Qwen3-4B-GGUF bc640142c66e1fdd12af0bd68f40445458f3869b Qwen3-4B-Q4_K_M.gguf 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
-}
-if ($Model -ne 'Chat'){
-    Get-JarvisModel ggerganov/whisper.cpp 5359861c739e955e79d9a303bcbc70fb988958b1 ggml-small.bin 1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
-}
+Get-JarvisModel ggerganov/whisper.cpp 5359861c739e955e79d9a303bcbc70fb988958b1 ggml-small.bin 1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b

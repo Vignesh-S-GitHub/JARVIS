@@ -19,17 +19,13 @@ class Preferences(BaseModel):
     top: bool = True
     locked: bool = False
     controls: bool = False
-    speech: bool = False
     fullscreen: bool = True
     water: int = Field(45, ge=0, le=240)
     stretch: int = Field(60, ge=0, le=240)
     eyes: int = Field(0, ge=0, le=240)
     paused: float = 0
     folder: str = ""
-    model: str = ""
     whisper: str = ""
-    ollama: str = ""
-    unload: int = 10
 
 
 MESSAGES = {"water": "Water break", "stretch": "Take a break", "eyes": "Rest your eyes"}

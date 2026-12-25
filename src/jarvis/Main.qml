@@ -11,29 +11,23 @@ Window {
             motion: true,
             visible: false,
             tasks: [],
-            results: [],
-            tags: [],
             counts: {},
             job: "",
             folder: "",
-            modelName: "",
             voiceName: "",
             status: ""
         })
-    readonly property string liveStatus: s.recording ? "Listening" : s.speaking ? "Speaking" : s.job === "Transcribing" ? "Hearing" : s.job ? "Thinking" : "Preparing"
-    property string page: "Commands"
+    property string page: "Wellness"
     property string alertText: ""
-    property string responseBadge: ""
-    Timer { id: feedbackTimeout; interval: 2300; onTriggered: buddy.responseBadge = "" }
-    property string stream: ""
-    property var matches: []
+    property string feedback: ""
+    Timer { id: feedbackTimeout; interval: 4500; onTriggered: buddy.feedback = "" }
     readonly property color cyan: "#4ae8f4"
     readonly property color panel: "#0c192d"
     readonly property color muted: "#abc1db"
     readonly property color edge: "#29415f"
     color: "transparent"
     width: Math.max(100, s.size)
-    height: Math.ceil(s.size * 1.05) + 36 + (badge.visible ? 20 : 0)
+    height: Math.ceil(s.size * 1.05)
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | (s.passthrough ? Qt.WindowTransparentForInput : 0) | (s.top ? Qt.WindowStaysOnTopHint : 0)
     visible: s.visible
     title: "JARVIS"
@@ -61,49 +55,14 @@ Window {
         dash.show();
         dash.raise();
         dash.requestActivate();
-        if (page === "Commands")
-            input.forceActiveFocus();
-        if (page === "Files")
-            query.forceActiveFocus();
-    }
-    function send() {
-        if (!input.text.trim() || s.job || s.recording || s.live)
-            return;
-        let msg = input.text.trim();
-        chats.append({
-            mine: true,
-            body: msg
-        });
-        input.clear();
-        host.ask(msg);
     }
     Connections {
         target: host
-        function onChoices(items) {
-            files.model = items;
-            files.currentIndex = items.length ? 0 : -1;
-        }
-        function onLibraryChanged(items) {
-            library.model = items;
-            library.currentIndex = items.length ? Math.max(0, items.indexOf(s.modelName)) : -1;
-        }
-        function onHubStatus(note) {
-            feedback.text = note;
-        }
-        function onPercent(value) {
-            progress.value = value;
-        }
-
         function onUpdated(data) {
-            if (data.modelName !== s.modelName && library.count > 0)
-                library.currentIndex = Math.max(0, library.find(data.modelName));
-            if (JSON.stringify(buddy.matches) !== JSON.stringify(data.results))
-                buddy.matches = data.results;
             let previous = buddy.s;
             buddy.s = data;
             if (previous.job && !data.job) {
-                let remote = ["Finding models", "Downloading", "Checking Ollama"].includes(previous.job);
-                avatar.react(data.failed ? (remote ? "offline" : "oops") : "success", 1500);
+                avatar.react(data.failed ? "oops" : "success", 1500);
             } else if (data.charging && previous.charging === false)
                 avatar.react("charge", 2200);
             else if (data.low && previous.low === false)
@@ -116,6 +75,8 @@ Window {
                 avatar.react("wake", 1900);
             if (!data.visible || !data.motion || !data.roam || data.locked)
                 buddy.stopWalk();
+            if (data.recording || data.job)
+                buddy.feedback = "";
             buddy.locate();
         }
         function onShowPage(name) {
@@ -129,21 +90,8 @@ Window {
             buddy.alertText = title;
         }
         function onReply(text) {
-            buddy.stream = "";
-            buddy.responseBadge = text.length < 14 ? text : "See commands";
+            buddy.feedback = text;
             feedbackTimeout.restart();
-            avatar.react("speak", 1450);
-            chats.append({
-                mine: false,
-                body: text
-            });
-        }
-        function onPartial(text) {
-            buddy.stream = text;
-            chatView.positionViewAtEnd();
-        }
-        function onTranscript(text) {
-            chats.append({mine: true, body: text});
         }
     }
     Pet {
@@ -157,7 +105,7 @@ Window {
         hovered: drag.containsMouse
         pointer: Qt.point(drag.mouseX, drag.mouseY)
         reminder: buddy.alertText
-        percent: progress.value
+        percent: 0
         roaming: stroll.running
     }
     property real walkOffset: 0
@@ -213,124 +161,56 @@ Window {
                 buddy.stopWalk();
         }
     }
-    Rectangle {
-        id: dock
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.ceil(avatar.height)
-        width: 100
-        height: 34
-        radius: 17
-        color: "#f00b192f"
-        border.color: "#496380"
-        Row {
-            anchors.centerIn: parent
-            spacing: 2
-            Repeater {
-                model: ["Voice", "Dictate", "menu"]
-                delegate: Rectangle {
-                    id: tool
-                    required property string modelData
-                    required property int index
-                    objectName: "dock" + modelData
-                    readonly property bool active: buddy.s.live ? index === 0 : !!buddy.s.recording && (buddy.s.dictating ? index === 1 : index === 0)
-                    width: 30
-                    height: 28
-                    radius: 14
-                    color: active ? "#ff5a66" : hover.containsMouse ? "#27516e" : "transparent"
-                    opacity: enabled ? 1 : .45
-                    enabled: index === 2 || (buddy.s.live ? index === 0 : !buddy.s.job && (!buddy.s.recording || active))
-                    Accessible.role: Accessible.Button
-                    Accessible.name: active && buddy.s.live ? "End live conversation" : active ? "Stop recording" : ["Voice commands", "Dictate text", "Quick actions"][index]
-                    Accessible.onPressAction: host.action(modelData)
-                    Canvas {
-                        anchors.centerIn: parent
-                        width: 44
-                        height: 44
-                        scale: 0.5
-                        property bool stopping: tool.active
-                        onStoppingChanged: requestPaint()
-                        onPaint: {
-                            const c = getContext("2d");
-                            c.reset();
-                            c.clearRect(0,0,44,44);
-                            c.scale(2,2);
-                            c.lineWidth = 1.6;
-                            c.lineCap = "round";
-                            c.fillStyle = c.strokeStyle = stopping ? "#ffffff" : tool.index === 0 ? buddy.cyan : "#e2efff";
-                            c.beginPath();
-                            if (stopping) {
-                                c.roundedRect(6,6,10,10,2,2);
-                                c.fill();
-                            } else if (tool.index === 0) {
-                                c.roundedRect(8,2,6,11,3,3);
-                                c.fill();
-                                c.beginPath();
-                                c.arc(11,10,6,0,Math.PI);
-                                c.moveTo(11,16); c.lineTo(11,19);
-                                c.moveTo(8,19); c.lineTo(14,19);
-                                c.stroke();
-                            } else if (tool.index === 1) {
-                                c.roundedRect(2,5,18,12,2,2);
-                                c.moveTo(8,14); c.lineTo(14,14);
-                                c.stroke();
-                                for(let x=5; x<=17; x+=3)
-                                    for(let y=8; y<=11; y+=3)
-                                        c.fillRect(x-.7,y-.7,1.4,1.4);
-                            } else {
-                                for(let x=5; x<=17; x+=6) {
-                                    c.beginPath();
-                                    c.arc(x,11,1.6,0,2*Math.PI);
-                                    c.fill();
-                                }
-                            }
-                        }
-                    }
-                    MouseArea {
-                        id: hover
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        property bool held: false
-                        onPressed: held = false
-                        onPressAndHold: {
-                            if (tool.index === 0 && !buddy.s.recording && !buddy.s.live) {
-                                held = true;
-                                host.action("Live");
-                            }
-                        }
-                        onClicked: if (!held) host.action(tool.modelData)
-                    }
-                    ToolTip.visible: hover.containsMouse
-                    ToolTip.delay: 400
-                    ToolTip.text: active && buddy.s.live ? "End live conversation" : active ? "Stop recording" : ["Command · Hold for Live", "Dictate into the active app  ·  Ctrl+Alt+T", "Quick actions"][index]
-                }
-            }
+    Window {
+        id: feedbackWindow
+        objectName: "actionBubble"
+        transientParent: null
+        flags: Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        readonly property string message: s.recording ? (s.dictating ? "Dictating…" : "Listening…") : s.job ? s.job + "…" : buddy.feedback
+        visible: !!message && buddy.visible && !bubble.visible
+        width: Math.min(300, Math.max(100, label.implicitWidth + 32))
+        height: label.implicitHeight + 30
+        readonly property bool beside: buddy.y - height < buddy.screen.virtualY + 6
+        x: Math.max(buddy.screen.virtualX + 6, Math.min(
+               beside ? (buddy.x - width > buddy.screen.virtualX + 12 ? buddy.x - width - 6 : buddy.x + buddy.width + 6)
+                      : buddy.x + (buddy.width - width) / 2,
+               buddy.screen.virtualX + buddy.screen.width - width - 6))
+        y: beside ? buddy.y : buddy.y - height - 2
+        Rectangle {
+            visible: !feedbackWindow.beside
+            width: 13
+            height: 13
+            rotation: 45
+            x: Math.max(16, Math.min(parent.width - 29, buddy.x + buddy.width / 2 - feedbackWindow.x - 6))
+            y: parent.height - 15
+            color: "#fffaf1"
         }
-    }
-    Rectangle {
-        id: badge
-        visible: !!(s.live || s.focus || s.job || s.recording || avatar.demo || buddy.responseBadge)
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: avatar.height + 36
-        color: panel
-        radius: 9
-        width: Math.min(parent.width, stateText.implicitWidth + 12)
-        height: 18
-        Txt {
-            id: stateText
-            anchors.centerIn: parent
-            width: parent.width - 6
-            horizontalAlignment: Text.AlignHCenter
-            text: s.live ? "Live · " + buddy.liveStatus : s.recording ? (s.dictating ? "Dictating" : "Listening") : avatar.demo ? avatar.labels[avatar.demoIndex] : s.job === "Downloading" ? progress.value + "%" : s.job || buddy.responseBadge || s.focus || ""
-            font.pixelSize: 11
-            elide: Text.ElideRight
-            color: cyan
+        Rectangle {
+            width: parent.width
+            height: parent.height - 8
+            color: "#fffaf1"
+            radius: 17
+            Text {
+                id: label
+                anchors.centerIn: parent
+                width: parent.width - 32
+                horizontalAlignment: Text.AlignHCenter
+                color: "#232031"
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+                text: feedbackWindow.message
+                wrapMode: Text.Wrap
+                maximumLineCount: 6
+                elide: Text.ElideRight
+            }
         }
     }
     Timer {
         id: click
-        interval: 260
-        onTriggered: buddy.openPage("Commands")
+        interval: Qt.styleHints.mouseDoubleClickInterval
+        onTriggered: host.action("Voice")
     }
     MouseArea {
         id: drag
@@ -347,7 +227,7 @@ Window {
             start = Qt.point(mouse.x, mouse.y);
             if (mouse.button === Qt.RightButton)
                 host.action("menu");
-            if (mouse.button === Qt.MiddleButton && !s.live) {
+            if (mouse.button === Qt.MiddleButton) {
                 host.record();
             }
         }
@@ -363,7 +243,7 @@ Window {
             }
         }
         onReleased: mouse => {
-            if (mouse.button === Qt.MiddleButton && !s.live)
+            if (mouse.button === Qt.MiddleButton)
                 host.stop_audio();
             if (mouse.button === Qt.LeftButton) {
                 if (moved)
@@ -374,7 +254,7 @@ Window {
                 }
             }
         }
-        onCanceled: if (!s.live) host.stop_audio()
+        onCanceled: host.stop_audio()
         onDoubleClicked: mouse => {
             if (mouse.button === Qt.LeftButton) {
                 click.stop();
@@ -576,9 +456,6 @@ Window {
             }
         }
     }
-    ListModel {
-        id: chats
-    }
     Window {
         id: dash
         objectName: "dashboard"
@@ -628,7 +505,7 @@ Window {
                         hovered: false
                         pointer: Qt.point(0, 0)
                         reminder: buddy.alertText
-                        percent: progress.value
+                        percent: 0
                         activity: avatar.activity
                         MouseArea {
                             anchors.fill: parent
@@ -642,7 +519,7 @@ Window {
                         Layout.bottomMargin: 14
                     }
                     Repeater {
-                        model: ["Commands", "Wellness", "Models", "Settings"]
+                        model: ["Wellness", "Settings"]
                         Btn {
                             required property string modelData
                             Layout.fillWidth: true
@@ -670,162 +547,27 @@ Window {
                 spacing: 16
                 RowLayout {
                     Txt {
-                        text: page === "Models" ? "Model manager" : page
+                        text: page
                         font.pixelSize: 29
                         font.bold: true
                         Layout.fillWidth: true
                     }
                     Txt {
                         color: cyan
-                        text: s.live ? "● Live · " + buddy.liveStatus : s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
+                        text: s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
                         font.pixelSize: 14
                     }
                     Btn {
-                        visible: !!s.job && !s.live
+                        visible: !!s.job
                         text: "Stop"
                         onClicked: host.action("stop")
                     }
                 }
                 Rule {}
                 StackLayout {
-                    currentIndex: ["Commands", "Wellness", "Models", "Settings"].indexOf(page)
+                    currentIndex: ["Wellness", "Settings"].indexOf(page)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    ColumnLayout {
-                        spacing: 12
-                        RowLayout {
-                            Hint {
-                                text: s.modelName || "Essentials · built-in commands"
-                                maximumLineCount: 1
-                                elide: Text.ElideMiddle
-                            }
-                            Btn {
-                                text: s.live ? "End Live" : "Live"
-                                objectName: "liveToggle"
-                                primary: true
-                                enabled: !!s.live || (!s.job && !s.recording)
-                                onClicked: host.action("Live")
-                            }
-                            Btn {
-                                text: "Clear"
-                                enabled: !s.job && !s.live
-                                onClicked: {
-                                    chats.clear();
-                                    host.action("clear");
-                                }
-                            }
-                        }
-                        ListView {
-                            id: chatView
-                            model: chats
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            spacing: 12
-                            clip: true
-                            onCountChanged: Qt.callLater(positionViewAtEnd)
-                            ScrollBar.vertical: ScrollBar {}
-                            header: Column {
-                                width: chatView.width
-                                spacing: 10
-                                visible: chats.count === 0
-                                height: visible ? implicitHeight : 0
-                                Heading {
-                                    text: "Give a command"
-                                }
-                                Txt {
-                                    text: "Press Ctrl+Alt+F to speak from any app. Press again to run."
-                                    color: muted
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                }
-                                Repeater {
-                                    model: ["Remind me to stretch in 20 minutes", "Find project brief", "Start focus", "Status"]
-                                    Btn {
-                                        required property string modelData
-                                        text: modelData
-                                        onClicked: {
-                                            input.text = text;
-                                            input.forceActiveFocus();
-                                        }
-                                    }
-                                }
-                            }
-                            delegate: Item {
-                                required property bool mine
-                                required property string body
-                                width: chatView.width - 14
-                                height: msg.implicitHeight + 24
-                                Rectangle {
-                                    width: Math.min(parent.width * 0.87, msg.implicitWidth + 32)
-                                    height: parent.height
-                                    x: mine ? parent.width - width : 0
-                                    radius: 14
-                                    color: mine ? "#1a547e" : "#192d47"
-                                    TextEdit {
-                                        id: msg
-                                        text: body
-                                        width: parent.width - 32
-                                        anchors.centerIn: parent
-                                        readOnly: true
-                                        selectByMouse: true
-                                        wrapMode: TextEdit.Wrap
-                                        textFormat: TextEdit.PlainText
-                                        color: "white"
-                                        font.family: "Segoe UI"
-                                        font.pixelSize: 15
-                                    }
-                                }
-                            }
-                            footer: Txt {
-                                width: chatView.width - 14
-                                wrapMode: Text.Wrap
-                                text: buddy.stream
-                            }
-                        }
-                        ListView {
-                            visible: buddy.matches.length > 0 && chats.count > 0
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? 104 : 0
-                            clip: true
-                            model: buddy.matches
-                            ScrollBar.vertical: ScrollBar {}
-                            delegate: RowLayout {
-                                required property var modelData
-                                required property int index
-                                width: ListView.view.width - 14
-                                Hint {
-                                    text: (index+1) + ".  " + modelData.name + "   ·   " + modelData.folderName
-                                    maximumLineCount: 1
-                                    elide: Text.ElideMiddle
-                                }
-                                Btn { text: "Folder"; onClicked: host.open_result(index,true) }
-                                Btn { text: "Open"; onClicked: host.open_result(index,false) }
-                            }
-                        }
-                        RowLayout {
-                            Field {
-                                id: input
-                                placeholderText: "Enter a command"
-                                onAccepted: buddy.send()
-                            }
-                            Btn {
-                                text: s.recording ? "Listening" : "Hold mic"
-                                enabled: !s.job && !s.live
-                                onPressed: host.record()
-                                onReleased: host.stop_audio()
-                                onCanceled: if (!s.live) host.stop_audio()
-                            }
-                            Btn {
-                                text: "Run"
-                                primary: true
-                                enabled: !s.job && !s.recording && !s.live
-                                onClicked: buddy.send()
-                            }
-                        }
-                        Hint {
-                            text: s.live ? "Kokoro · Pause to send. Say “stop listening” or press Ctrl+Alt+L to end." : "Live · Ctrl+Alt+L for conversation. Hold mic for a single command."
-                        }
-                    }
                     ScrollView {
                         id: well
                         clip: true
@@ -833,6 +575,28 @@ Window {
                         ColumnLayout {
                             width: well.availableWidth
                             spacing: 12
+                            RowLayout {
+                                TextField {
+                                    id: input
+                                    Layout.fillWidth: true
+                                    placeholderText: "Run an action or set a reminder"
+                                    placeholderTextColor: muted
+                                    color: "white"
+                                    padding: 10
+                                    background: Rectangle { color: panel; border.color: input.activeFocus ? cyan : edge; radius: 10 }
+                                    onAccepted: if (runAction.enabled) runAction.clicked()
+                                }
+                                Btn {
+                                    id: runAction
+                                    text: "Run"
+                                    primary: true
+                                    enabled: !!input.text.trim() && !s.job && !s.recording
+                                    onClicked: {
+                                        host.ask(input.text);
+                                        input.clear();
+                                    }
+                                }
+                            }
                             RowLayout {
                                 Heading {
                                     text: "Today"
@@ -915,7 +679,7 @@ Window {
                                     text: "Add reminder"
                                     onClicked: {
                                         input.text = "Remind me to ";
-                                        buddy.openPage("Commands");
+                                        input.forceActiveFocus();
                                     }
                                 }
                                 Btn {
@@ -968,175 +732,6 @@ Window {
                                         font.pixelSize: 13
                                     }
                                 }
-                            }
-                        }
-                    }
-                    ScrollView {
-                        id: models
-                        clip: true
-                        contentWidth: availableWidth
-                        ColumnLayout {
-                            width: models.availableWidth
-                            spacing: 16
-                            Heading {
-                                text: "Hugging Face"
-                            }
-                            Hint {
-                                text: "Choose a public repository or enter its owner/name. Only download models you trust."
-                            }
-                            RowLayout {
-                                Picker {
-                                    id: presets
-                                    objectName: "presets"
-                                    model: ["Qwen3 4B", "Qwen3 1.7B", "Custom ID"]
-                                    Layout.preferredWidth: 140
-                                    Layout.fillWidth: false
-                                    enabled: !s.job
-                                    onActivated: index => {
-                                        repo.text = ["Qwen/Qwen3-4B-GGUF", "Qwen/Qwen3-1.7B-GGUF", ""][index];
-                                        repo.forceActiveFocus();
-                                    }
-                                }
-                                Field {
-                                    id: repo
-                                    objectName: "hubRepo"
-                                    text: "Qwen/Qwen3-4B-GGUF"
-                                    placeholderText: "owner/model-GGUF"
-                                    enabled: !s.job
-                                    onTextEdited: presets.currentIndex = 2
-                                    onTextChanged: {
-                                        files.model = [];
-                                        feedback.text = "";
-                                    }
-                                    onAccepted: if (text.trim())
-                                        host.lookup(text)
-                                }
-                                Btn {
-                                    text: "List GGUFs"
-                                    enabled: !!repo.text.trim() && !s.job
-                                    onClicked: host.lookup(repo.text)
-                                }
-                            }
-                            RowLayout {
-                                visible: files.count > 0
-                                Picker {
-                                    id: files
-                                    objectName: "hubFiles"
-                                    enabled: !s.job
-                                }
-                                Btn {
-                                    text: "Download"
-                                    primary: true
-                                    enabled: files.currentIndex >= 0 && !s.job
-                                    onClicked: host.download(repo.text, files.currentIndex)
-                                }
-                            }
-                            RowLayout {
-                                visible: s.job === "Downloading"
-                                ProgressBar {
-                                    id: progress
-                                    Layout.fillWidth: true
-                                    from: 0
-                                    to: 100
-                                }
-                                Txt {
-                                    text: progress.value + "%"
-                                    color: cyan
-                                }
-                            }
-                            Hint {
-                                id: feedback
-                                objectName: "hubFeedback"
-                                visible: !!text
-                                color: cyan
-                            }
-                            Rule {}
-                            RowLayout {
-                                Heading {
-                                    text: "Local models"
-                                    Layout.fillWidth: true
-                                }
-                                Btn {
-                                    text: "Open folder"
-                                    onClicked: host.open_models()
-                                }
-                            }
-                            RowLayout {
-                                visible: library.count > 0
-                                Picker {
-                                    id: library
-                                    objectName: "library"
-                                    enabled: !s.job
-                                }
-                                Btn {
-                                    text: "Use model"
-                                    primary: true
-                                    enabled: !s.job && library.currentIndex >= 0
-                                    onClicked: host.choose_model(library.currentIndex)
-                                }
-                            }
-                            Hint {
-                                text: s.modelName ? (s.loaded ? "Loaded · " : "Selected · ") + s.modelName : "No model selected. Reminders, timers and search still work."
-                            }
-                            RowLayout {
-                                Btn {
-                                    text: "Import GGUF"
-                                    enabled: !s.job
-                                    onClicked: host.action("model")
-                                }
-                                Btn {
-                                    text: "Check Ollama"
-                                    enabled: !s.job
-                                    onClicked: host.action("ollama")
-                                }
-                                Btn {
-                                    text: "Unload"
-                                    enabled: !!s.loaded && !s.job
-                                    onClicked: host.action("unload")
-                                }
-                            }
-                            Hint {
-                                text: s.status
-                                visible: !!text
-                            }
-                            Repeater {
-                                model: s.tags
-                                Btn {
-                                    required property string modelData
-                                    text: modelData
-                                    enabled: !s.job
-                                    onClicked: host.change("ollama", modelData)
-                                }
-                            }
-                            Hint {
-                                text: "Use local-only Ollama with cloud features disabled."
-                            }
-                            RowLayout {
-                                Txt {
-                                    text: "Unload GGUF after"
-                                    Layout.fillWidth: true
-                                }
-                                Repeater {
-                                    model: [2, 10, 30]
-                                    Btn {
-                                        required property int modelData
-                                        primary: s.unload === modelData
-                                        text: modelData + " min"
-                                        onClicked: host.change("unload", modelData)
-                                    }
-                                }
-                            }
-                            Rule {}
-                            Heading {
-                                text: "Voice input"
-                            }
-                            Hint {
-                                text: s.voiceName || "Select the multilingual Whisper Small file (ggml-small.bin) to enable push-to-talk."
-                            }
-                            Btn {
-                                text: "Choose Whisper model"
-                                enabled: !s.job
-                                onClicked: host.action("whisper")
                             }
                         }
                     }
@@ -1221,12 +816,9 @@ Window {
                             Heading {
                                 text: "Voice & privacy"
                             }
-                            Hint {
-                                text: "Live uses Whisper, your selected chat model and Kokoro. Hold the desktop mic or press Ctrl+Alt+L to start. The red stop button ends the session."
-                            }
-                            SwitchRow {
-                                label: "Read standard replies aloud"
-                                pref: "speech"
+                            RowLayout {
+                                Hint { text: s.voiceName || "Select a Whisper model for voice commands" }
+                                Btn { text: "Choose Whisper"; onClicked: host.action("whisper") }
                             }
                             SwitchRow {
                                 label: "Voice mouse and keyboard control"
@@ -1254,7 +846,7 @@ Window {
                                 text: s.hotkeys ? "Ctrl + Alt +   " + s.hotkeys : "Global shortcuts unavailable"
                             }
                             Hint {
-                                text: "Drag to move. Click for commands. Double-click for Wellness. Right-click for quick actions."
+                                text: "Drag to move. Click to start or stop voice input. Double-click for Wellness. Right-click for quick actions."
                             }
                         }
                     }

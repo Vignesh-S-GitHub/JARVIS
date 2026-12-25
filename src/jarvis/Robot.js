@@ -62,13 +62,7 @@ function notice(title) {
     return "reminder"
 }
 function job(s) {
-    switch (s.job) {
-    case "Downloading":return "download"
-    case "Searching":case "Finding models": return "search"
-    case "Transcribing":case "Checking Ollama":return "process"
-    case "Thinking":return s.loading?"load":"think"
-    default:return "think"
-    }
+    return s.job === "Searching" ? "search" : "process"
 }
 
 // The skeleton uses a 200 x 210 artboard. Feet plant at y=189.
