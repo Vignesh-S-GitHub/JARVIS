@@ -1,0 +1,933 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Window
+
+Window {
+    id: buddy
+    property var s: ({
+            size: 96,
+            top: true,
+            motion: true,
+            visible: false,
+            tasks: [],
+            results: [],
+            tags: [],
+            counts: {},
+            job: "",
+            folder: "",
+            modelName: "",
+            voiceName: "",
+            status: ""
+        })
+    property string page: "Chat"
+    property string alertText: ""
+    property string stream: ""
+    property var matches: []
+    readonly property color cyan: "#4ae8f4"
+    readonly property color panel: "#0c192d"
+    readonly property color muted: "#abc1db"
+    readonly property color edge: "#29415f"
+    color: "transparent"
+    width: s.size
+    height: s.size + 12
+    flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | (s.passthrough ? Qt.WindowTransparentForInput : 0) | (s.top ? Qt.WindowStaysOnTopHint : 0)
+    visible: s.visible
+    title: "JARVIS Mini"
+    onVisibleChanged: if (visible)
+        locate()
+
+    function locate() {
+        if (!drag.pressed && s.x !== undefined) {
+            x = s.x;
+            y = s.y;
+        }
+    }
+    function openPage(name) {
+        page = name;
+        dash.show();
+        dash.raise();
+        dash.requestActivate();
+        if (page === "Chat")
+            input.forceActiveFocus();
+        if (page === "Files")
+            query.forceActiveFocus();
+    }
+    function send() {
+        if (!input.text.trim() || s.job || s.recording)
+            return;
+        let msg = input.text.trim();
+        chats.append({
+            mine: true,
+            body: msg
+        });
+        input.clear();
+        host.ask(msg);
+    }
+    Connections {
+        target: host
+        function onUpdated(data) {
+            if (JSON.stringify(buddy.matches) !== JSON.stringify(data.results))
+                buddy.matches = data.results;
+            buddy.s = data;
+            buddy.locate();
+        }
+        function onShowPage(name) {
+            buddy.openPage(name);
+        }
+        function onNotice(title) {
+            buddy.alertText = title;
+        }
+        function onReply(text) {
+            buddy.stream = "";
+            chats.append({
+                mine: false,
+                body: text
+            });
+        }
+        function onPartial(text) {
+            buddy.stream = text;
+            chatView.positionViewAtEnd();
+        }
+        function onTranscript(text) {
+            if (text.startsWith("file:"))
+                query.text = text.slice(5);
+            else {
+                input.text = text;
+                input.forceActiveFocus();
+            }
+        }
+    }
+    Image {
+        id: avatar
+        source: "buddy.png"
+        sourceSize: Qt.size(512, 512)
+        width: parent.width
+        height: width
+        y: 6
+        smooth: true
+        mipmap: true
+        fillMode: Image.PreserveAspectFit
+        opacity: s.sleeping ? 0.68 : 1
+        rotation: !s.motion ? 0 : drag.pressed ? -9 : drag.containsMouse ? 5 : 0
+        Behavior on rotation {
+            NumberAnimation {
+                duration: 180
+            }
+        }
+        SequentialAnimation on y {
+            running: s.motion && !s.sleeping && buddy.visible && !drag.pressed
+            loops: Animation.Infinite
+            NumberAnimation {
+                to: 1
+                duration: 1500
+                easing.type: Easing.InOutSine
+            }
+            NumberAnimation {
+                to: 10
+                duration: 1500
+                easing.type: Easing.InOutSine
+            }
+        }
+    }
+    Rectangle {
+        visible: !!(s.focus || s.job || s.recording || s.sleeping)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        color: panel
+        radius: 10
+        width: stateText.width + 14
+        height: 22
+        Txt {
+            id: stateText
+            anchors.centerIn: parent
+            text: s.recording ? "Listening" : s.job || s.focus || "Z z"
+            font.pixelSize: 11
+            color: cyan
+        }
+    }
+    Timer {
+        id: click
+        interval: 260
+        onTriggered: buddy.openPage("Chat")
+    }
+    MouseArea {
+        id: drag
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        property point start
+        property bool moved: false
+        onPressed: mouse => {
+            moved = false;
+            start = Qt.point(mouse.x, mouse.y);
+            if (mouse.button === Qt.RightButton)
+                host.action("menu");
+            if (mouse.button === Qt.MiddleButton) {
+                buddy.openPage("Chat");
+                host.record();
+            }
+        }
+        onPositionChanged: mouse => {
+            if (!s.locked && pressedButtons & Qt.LeftButton && (moved || Math.abs(mouse.x - start.x) + Math.abs(mouse.y - start.y) > 5)) {
+                moved = true;
+                buddy.x += mouse.x - start.x;
+                buddy.y += mouse.y - start.y;
+            }
+        }
+        onReleased: mouse => {
+            if (mouse.button === Qt.MiddleButton)
+                host.stop_audio();
+            if (mouse.button === Qt.LeftButton) {
+                if (moved)
+                    host.move(buddy.x, buddy.y);
+                else
+                    click.restart();
+            }
+        }
+        onCanceled: host.stop_audio()
+        onDoubleClicked: mouse => {
+            if (mouse.button === Qt.LeftButton) {
+                click.stop();
+                moved = true;
+                buddy.openPage("Wellness");
+            }
+        }
+        onWheel: wheel => {
+            if (wheel.modifiers & Qt.ControlModifier)
+                host.change("size", Math.min(256, Math.max(48, s.size + (wheel.angleDelta.y > 0 ? 8 : -8))));
+        }
+    }
+    component Txt: Text {
+        font.family: "Segoe UI"
+        font.pixelSize: 15
+        color: "#f2f7ff"
+        textFormat: Text.PlainText
+    }
+    component Btn: Button {
+        id: b
+        property bool primary: false
+        implicitHeight: 38
+        implicitWidth: Math.max(38, contentItem.implicitWidth + 26)
+        opacity: enabled ? 1 : 0.5
+        background: Rectangle {
+            radius: 10
+            color: b.down ? "#619cbe" : b.primary ? (b.hovered ? "#99f6ff" : cyan) : (b.hovered ? "#243d5c" : "#14253d")
+            border.color: b.visualFocus ? "white" : b.primary ? cyan : edge
+            border.width: b.visualFocus ? 2 : 1
+        }
+        contentItem: Txt {
+            text: b.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.weight: 600
+            color: b.primary ? "#061729" : "#e8f1ff"
+            font.pixelSize: 14
+        }
+    }
+    component Field: TextField {
+        id: f
+        Layout.fillWidth: true
+        implicitHeight: 44
+        leftPadding: 14
+        rightPadding: 10
+        selectByMouse: true
+        font.family: "Segoe UI"
+        font.pixelSize: 15
+        color: "white"
+        placeholderTextColor: muted
+        maximumLength: 2000
+        background: Rectangle {
+            radius: 10
+            color: "#081426"
+            border.color: f.activeFocus ? cyan : edge
+        }
+    }
+    component Box: Rectangle {
+        color: "#112239"
+        radius: 14
+        border.color: edge
+        Layout.fillWidth: true
+    }
+    component Rule: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: edge
+    }
+    component Heading: Txt {
+        font.pixelSize: 18
+        font.weight: 600
+    }
+    component Hint: Txt {
+        color: muted
+        font.pixelSize: 13
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+    }
+    component SwitchRow: RowLayout {
+        property string label
+        property string pref
+        Layout.fillWidth: true
+        Txt {
+            text: parent.label
+            Layout.fillWidth: true
+        }
+        Btn {
+            primary: !!s[parent.pref]
+            text: primary ? "On" : "Off"
+            implicitWidth: 66
+            onClicked: host.change(parent.pref, !s[parent.pref])
+        }
+    }
+    Window {
+        id: bubble
+        transientParent: buddy
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        width: 345
+        height: info.implicitHeight + 36
+        color: "transparent"
+        visible: !!s.active && s.visible && !s.quiet
+        x: Math.max(buddy.screen.virtualX + 6, Math.min(buddy.x + buddy.width / 2 - width / 2, buddy.screen.virtualX + buddy.screen.width - width - 6))
+        y: buddy.y - height - 8 > buddy.screen.virtualY ? buddy.y - height - 8 : buddy.y + buddy.height
+        Rectangle {
+            anchors.fill: parent
+            color: panel
+            radius: 18
+            border.color: "#7197b7"
+        }
+        ColumnLayout {
+            id: info
+            anchors.centerIn: parent
+            width: parent.width - 36
+            spacing: 12
+            RowLayout {
+                Heading {
+                    text: alertText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                Btn {
+                    text: "×"
+                    onClicked: host.resolve("dismissed", 0)
+                }
+            }
+            Hint {
+                text: alertText.startsWith("Water") ? "Ready for a sip?" : "A little time for yourself."
+            }
+            RowLayout {
+                Btn {
+                    text: "Done"
+                    primary: true
+                    onClicked: host.resolve("done", 0)
+                }
+                Btn {
+                    text: "Snooze 10 min"
+                    onClicked: host.resolve("waiting", 10)
+                }
+                Btn {
+                    text: "Skip"
+                    onClicked: host.resolve("skipped", 0)
+                }
+            }
+        }
+    }
+    ListModel {
+        id: chats
+    }
+    Window {
+        id: dash
+        transientParent: null
+        title: "JARVIS Mini"
+        width: Math.min(880, Screen.desktopAvailableWidth - 40)
+        height: Math.min(630, Screen.desktopAvailableHeight - 60)
+        minimumWidth: 710
+        minimumHeight: 490
+        color: panel
+        onClosing: close => {
+            close.accepted = false;
+            hide();
+            host.stop_audio();
+        }
+        Shortcut {
+            sequence: "Escape"
+            onActivated: {
+                if (s.job)
+                    host.action("stop");
+                else
+                    dash.close();
+            }
+        }
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            Rectangle {
+                Layout.preferredWidth: 170
+                Layout.fillHeight: true
+                color: "#081426"
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 8
+                    Image {
+                        source: "buddy.png"
+                        sourceSize: Qt.size(220, 220)
+                        Layout.preferredWidth: 88
+                        Layout.preferredHeight: 88
+                        Layout.alignment: Qt.AlignHCenter
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    Heading {
+                        text: "JARVIS Mini"
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.bottomMargin: 14
+                    }
+                    Repeater {
+                        model: ["Chat", "Files", "Wellness", "Models", "Settings"]
+                        Btn {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            primary: page === modelData
+                            text: modelData === "Files" ? "Find files" : modelData
+                            onClicked: buddy.openPage(modelData)
+                        }
+                    }
+                    Item {
+                        Layout.fillHeight: true
+                    }
+                    Hint {
+                        text: "Battery   " + s.battery + "\n" + s.ram + " GB available"
+                        lineHeight: 1.35
+                    }
+                    Btn {
+                        text: "Quit JARVIS"
+                        Layout.fillWidth: true
+                        onClicked: host.action("quit")
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.margins: 24
+                spacing: 16
+                RowLayout {
+                    Txt {
+                        text: page === "Files" ? "Find files" : page === "Models" ? "Model manager" : page
+                        font.pixelSize: 29
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+                    Txt {
+                        color: cyan
+                        text: s.recording ? "● Listening" : s.job ? s.job + "…" : s.quiet ? "Paused" : s.focus ? "Focus  " + s.focus : "●  Local"
+                        font.pixelSize: 14
+                    }
+                    Btn {
+                        visible: !!s.job
+                        text: "Stop"
+                        onClicked: host.action("stop")
+                    }
+                }
+                Rule {}
+                StackLayout {
+                    currentIndex: ["Chat", "Files", "Wellness", "Models", "Settings"].indexOf(page)
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        spacing: 12
+                        RowLayout {
+                            Hint {
+                                text: s.modelName || "Essentials · built-in commands"
+                                maximumLineCount: 1
+                                elide: Text.ElideMiddle
+                            }
+                            Btn {
+                                text: "Clear"
+                                enabled: !s.job
+                                onClicked: {
+                                    chats.clear();
+                                    host.action("clear");
+                                }
+                            }
+                        }
+                        ListView {
+                            id: chatView
+                            model: chats
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            spacing: 12
+                            clip: true
+                            onCountChanged: Qt.callLater(positionViewAtEnd)
+                            ScrollBar.vertical: ScrollBar {}
+                            header: Column {
+                                width: chatView.width
+                                spacing: 10
+                                visible: chats.count === 0
+                                height: visible ? implicitHeight : 0
+                                Heading {
+                                    text: "How can I help?"
+                                }
+                                Txt {
+                                    text: "Try a command or import a local model for conversation."
+                                    color: muted
+                                    width: parent.width
+                                    wrapMode: Text.Wrap
+                                }
+                                Repeater {
+                                    model: ["Remind me to stretch in 20 minutes", "Find project brief", "Start focus", "Status"]
+                                    Btn {
+                                        required property string modelData
+                                        text: modelData
+                                        onClicked: {
+                                            input.text = text;
+                                            input.forceActiveFocus();
+                                        }
+                                    }
+                                }
+                            }
+                            delegate: Item {
+                                required property bool mine
+                                required property string body
+                                width: chatView.width - 14
+                                height: msg.implicitHeight + 24
+                                Rectangle {
+                                    width: Math.min(parent.width * 0.87, msg.implicitWidth + 32)
+                                    height: parent.height
+                                    x: mine ? parent.width - width : 0
+                                    radius: 14
+                                    color: mine ? "#1a547e" : "#192d47"
+                                    TextEdit {
+                                        id: msg
+                                        text: body
+                                        width: parent.width - 32
+                                        anchors.centerIn: parent
+                                        readOnly: true
+                                        selectByMouse: true
+                                        wrapMode: TextEdit.Wrap
+                                        textFormat: TextEdit.PlainText
+                                        color: "white"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 15
+                                    }
+                                }
+                            }
+                            footer: Txt {
+                                width: chatView.width - 14
+                                wrapMode: Text.Wrap
+                                text: buddy.stream
+                            }
+                        }
+                        RowLayout {
+                            Field {
+                                id: input
+                                placeholderText: "Ask JARVIS"
+                                onAccepted: buddy.send()
+                            }
+                            Btn {
+                                text: s.recording ? "Listening" : "Hold mic"
+                                enabled: !s.job
+                                onPressed: host.record()
+                                onReleased: host.stop_audio()
+                                onCanceled: host.stop_audio()
+                            }
+                            Btn {
+                                text: "Send"
+                                primary: true
+                                enabled: !s.job && !s.recording
+                                onClicked: buddy.send()
+                            }
+                        }
+                        Hint {
+                            text: "Hold to dictate, then review before sending. Chat stays in this session."
+                        }
+                    }
+                    ColumnLayout {
+                        spacing: 12
+                        RowLayout {
+                            Hint {
+                                text: s.folder || "Choose a folder to allow filename search."
+                                maximumLineCount: 2
+                                elide: Text.ElideMiddle
+                            }
+                            Btn {
+                                text: "Choose folder"
+                                enabled: !s.job
+                                onClicked: host.action("folder")
+                            }
+                        }
+                        RowLayout {
+                            Field {
+                                id: query
+                                placeholderText: "Filename or extension"
+                                onAccepted: host.find(text)
+                            }
+                            Btn {
+                                text: "Search"
+                                primary: true
+                                enabled: !!s.folder && !!query.text.trim() && !s.job
+                                onClicked: host.find(query.text)
+                            }
+                        }
+                        Hint {
+                            text: s.fileStatus || "Only names are searched. File contents stay private."
+                        }
+                        ListView {
+                            id: results
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            model: buddy.matches
+                            clip: true
+                            spacing: 6
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: results.width - 14
+                                height: 66
+                                radius: 10
+                                color: results.currentIndex === index ? "#145270" : "#12253c"
+                                Column {
+                                    anchors.centerIn: parent
+                                    width: parent.width - 28
+                                    spacing: 4
+                                    Txt {
+                                        width: parent.width
+                                        text: modelData.name
+                                        font.weight: 600
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Txt {
+                                        width: parent.width
+                                        text: modelData.folderName
+                                        color: muted
+                                        font.pixelSize: 13
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: results.currentIndex = index
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Item {
+                                Layout.fillWidth: true
+                            }
+                            Btn {
+                                text: "Open folder"
+                                enabled: results.currentIndex >= 0
+                                onClicked: host.open_result(results.currentIndex, true)
+                            }
+                            Btn {
+                                text: "Open file"
+                                primary: true
+                                enabled: results.currentIndex >= 0
+                                onClicked: host.open_result(results.currentIndex, false)
+                            }
+                        }
+                    }
+                    ScrollView {
+                        id: well
+                        clip: true
+                        contentWidth: availableWidth
+                        ColumnLayout {
+                            width: well.availableWidth
+                            spacing: 12
+                            RowLayout {
+                                Heading {
+                                    text: "Today"
+                                    Layout.fillWidth: true
+                                }
+                                Btn {
+                                    text: s.quiet ? "Resume" : "Pause 1 hour"
+                                    onClicked: host.action("pause")
+                                }
+                                Btn {
+                                    text: "Preview"
+                                    enabled: !s.quiet
+                                    onClicked: host.action("test")
+                                }
+                            }
+                            Box {
+                                implicitHeight: 90
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 15
+                                    Repeater {
+                                        model: ["Active time", "Breaks taken", "Water check-ins"]
+                                        Column {
+                                            required property string modelData
+                                            required property int index
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            Txt {
+                                                text: modelData
+                                                color: muted
+                                                font.pixelSize: 13
+                                            }
+                                            Heading {
+                                                text: index === 0 ? Math.floor(s.seconds / 3600) + "h " + Math.floor(s.seconds / 60) % 60 + "m" : index === 1 ? s.counts.stretch || 0 : s.counts.water || 0
+                                                font.pixelSize: 23
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Hint {
+                                text: "Active time is estimated from keyboard and mouse inactivity. A 5-minute absence resets the break timer."
+                            }
+                            Heading {
+                                text: "Reminders"
+                            }
+                            Repeater {
+                                model: ["water", "stretch", "eyes"]
+                                RowLayout {
+                                    required property string modelData
+                                    required property int index
+                                    Txt {
+                                        text: ["Water", "Take a break", "Eye rest"][index]
+                                        Layout.fillWidth: true
+                                    }
+                                    Btn {
+                                        text: "−"
+                                        enabled: s[modelData] > 0
+                                        onClicked: host.change(modelData, Math.max(0, s[modelData] - 5))
+                                    }
+                                    Txt {
+                                        text: s[modelData] ? s[modelData] + " min" : "Off"
+                                        horizontalAlignment: Text.AlignHCenter
+                                        Layout.preferredWidth: 74
+                                    }
+                                    Btn {
+                                        text: "+"
+                                        enabled: s[modelData] < 240
+                                        onClicked: host.change(modelData, s[modelData] + 5)
+                                    }
+                                }
+                            }
+                            Rule {}
+                            RowLayout {
+                                Heading {
+                                    text: "Upcoming"
+                                    Layout.fillWidth: true
+                                }
+                                Btn {
+                                    text: "Add reminder"
+                                    onClicked: {
+                                        input.text = "Remind me to ";
+                                        buddy.openPage("Chat");
+                                    }
+                                }
+                                Btn {
+                                    primary: true
+                                    text: s.focus || "Focus 25 min"
+                                    enabled: !s.focus
+                                    onClicked: host.action("focus")
+                                }
+                            }
+                            Repeater {
+                                model: s.tasks
+                                RowLayout {
+                                    required property var modelData
+                                    Txt {
+                                        text: modelData.title
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                    Txt {
+                                        text: modelData.clock
+                                        color: muted
+                                        font.pixelSize: 13
+                                    }
+                                    Btn {
+                                        text: "Cancel"
+                                        onClicked: host.cancel(modelData.id)
+                                    }
+                                }
+                            }
+                            Rule {}
+                            Heading {
+                                text: "Recent reminders"
+                            }
+                            Hint {
+                                visible: !s.recent || !s.recent.length
+                                text: "Completed, skipped and dismissed reminders appear here."
+                            }
+                            Repeater {
+                                model: s.recent || []
+                                RowLayout {
+                                    required property var modelData
+                                    Txt {
+                                        text: modelData.label
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                    Txt {
+                                        text: modelData.state + "   " + modelData.stamp
+                                        color: muted
+                                        font.pixelSize: 13
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ScrollView {
+                        id: models
+                        clip: true
+                        contentWidth: availableWidth
+                        ColumnLayout {
+                            width: models.availableWidth
+                            spacing: 16
+                            Heading {
+                                text: "Local conversation"
+                            }
+                            Hint {
+                                text: s.modelName ? (s.loaded ? "Loaded · " : "Selected · ") + s.modelName : "No model selected. Reminders, timers and search work offline."
+                            }
+                            RowLayout {
+                                Btn {
+                                    text: "Import GGUF"
+                                    primary: true
+                                    enabled: !s.job
+                                    onClicked: host.action("model")
+                                }
+                                Btn {
+                                    text: "Check Ollama"
+                                    enabled: !s.job
+                                    onClicked: host.action("ollama")
+                                }
+                                Btn {
+                                    text: "Unload"
+                                    enabled: !!s.loaded && !s.job
+                                    onClicked: host.action("unload")
+                                }
+                            }
+                            Hint {
+                                text: s.status
+                                visible: !!text
+                            }
+                            Repeater {
+                                model: s.tags
+                                Btn {
+                                    required property string modelData
+                                    text: modelData
+                                    enabled: !s.job
+                                    onClicked: host.change("ollama", modelData)
+                                }
+                            }
+                            Hint {
+                                text: "Use trusted model files only. Recommended • Qwen3 4B Q4_K_M. Use local-only Ollama with cloud features disabled."
+                            }
+                            RowLayout {
+                                Txt {
+                                    text: "Unload GGUF after"
+                                    Layout.fillWidth: true
+                                }
+                                Repeater {
+                                    model: [2, 10, 30]
+                                    Btn {
+                                        required property int modelData
+                                        primary: s.unload === modelData
+                                        text: modelData + " min"
+                                        onClicked: host.change("unload", modelData)
+                                    }
+                                }
+                            }
+                            Rule {}
+                            Heading {
+                                text: "Voice input"
+                            }
+                            Hint {
+                                text: s.voiceName || "Select the multilingual Whisper Small file (ggml-small.bin) to enable push-to-talk."
+                            }
+                            Btn {
+                                text: "Choose Whisper model"
+                                enabled: !s.job
+                                onClicked: host.action("whisper")
+                            }
+                        }
+                    }
+                    ScrollView {
+                        id: settings
+                        clip: true
+                        contentWidth: availableWidth
+                        ColumnLayout {
+                            width: settings.availableWidth
+                            spacing: 14
+                            Heading {
+                                text: "Appearance"
+                            }
+                            RowLayout {
+                                Txt {
+                                    text: "Buddy size"
+                                    Layout.fillWidth: true
+                                }
+                                Btn {
+                                    text: "−"
+                                    enabled: s.size > 48
+                                    onClicked: host.change("size", Math.max(48, s.size - 16))
+                                }
+                                Txt {
+                                    text: s.size + " px"
+                                    Layout.preferredWidth: 68
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                Btn {
+                                    text: "+"
+                                    enabled: s.size < 256
+                                    onClicked: host.change("size", Math.min(256, s.size + 16))
+                                }
+                            }
+                            SwitchRow {
+                                label: "Always on top"
+                                pref: "top"
+                            }
+                            SwitchRow {
+                                label: "Gentle motion"
+                                pref: "motion"
+                            }
+                            SwitchRow {
+                                label: "Lock position"
+                                pref: "locked"
+                            }
+                            SwitchRow {
+                                label: "Hide in fullscreen"
+                                pref: "fullscreen"
+                            }
+                            Rule {}
+                            Heading {
+                                text: "Voice & privacy"
+                            }
+                            SwitchRow {
+                                label: "Read replies aloud"
+                                pref: "speech"
+                            }
+                            Hint {
+                                text: s.folder || "No search folder selected."
+                            }
+                            RowLayout {
+                                Btn {
+                                    text: "Choose folder"
+                                    enabled: !s.job
+                                    onClicked: host.action("folder")
+                                }
+                                Btn {
+                                    text: "Remove access"
+                                    enabled: !!s.folder && !s.job
+                                    onClicked: host.action("forget")
+                                }
+                            }
+                            Hint {
+                                text: s.hotkeys ? "Ctrl + Alt +   " + s.hotkeys : "Global shortcuts unavailable"
+                            }
+                            Hint {
+                                text: "Drag to move. Click for chat. Double-click for Wellness. Right-click for quick actions."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

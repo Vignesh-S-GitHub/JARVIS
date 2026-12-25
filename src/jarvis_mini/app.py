@@ -1,0 +1,690 @@
+"""Windows host for JARVIS Mini."""
+
+import ctypes as ct
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from ctypes import wintypes as wt
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+import psutil
+from loguru import logger
+from PySide6.QtCore import (
+    QBuffer,
+    QIODevice,
+    QLockFile,
+    QObject,
+    QPoint,
+    QRunnable,
+    QThreadPool,
+    QTimer,
+    QUrl,
+    Signal,
+    SignalInstance,
+    Slot,
+)
+from PySide6.QtGui import QCursor, QIcon
+from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtTextToSpeech import QTextToSpeech
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
+
+from .ai import Engine, local_tags
+from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
+from .windows import Shortcuts
+
+HERE = Path(__file__).parent
+user = ct.windll.user32
+user.GetForegroundWindow.restype = wt.HWND
+user.GetDesktopWindow.restype = wt.HWND
+user.GetShellWindow.restype = wt.HWND
+
+
+class Input(ct.Structure):
+    _fields_ = [("size", wt.UINT), ("tick", wt.DWORD)]
+
+
+def inactivity() -> float:
+    info = Input(ct.sizeof(Input), 0)
+    if not user.GetLastInputInfo(ct.byref(info)):
+        return 300
+    return ((ct.windll.kernel32.GetTickCount() - info.tick) & 0xFFFFFFFF) / 1000
+
+
+class Monitor(ct.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("rcMonitor", wt.RECT),
+        ("work", wt.RECT),
+        ("flags", wt.DWORD),
+    ]
+
+
+user.MonitorFromWindow.restype = wt.HANDLE
+
+
+def fullscreen() -> bool:
+    handle = user.GetForegroundWindow()
+    rect = wt.RECT()
+    if (
+        not handle
+        or handle in (user.GetDesktopWindow(), user.GetShellWindow())
+        or not user.GetWindowRect(wt.HWND(handle), ct.byref(rect))
+    ):
+        return False
+    klass = ct.create_unicode_buffer(128)
+    user.GetClassNameW(wt.HWND(handle), klass, 128)
+    if klass.value in ("Progman", "WorkerW"):
+        return False
+    monitor = ct.windll.user32.MonitorFromWindow(wt.HWND(handle), 2)
+    info = Monitor()
+    info.cbSize = ct.sizeof(info)
+    if not user.GetMonitorInfoW(wt.HANDLE(monitor), ct.byref(info)):
+        return False
+    m = info.rcMonitor
+    return (
+        rect.left <= m.left
+        and rect.top <= m.top
+        and rect.right >= m.right
+        and rect.bottom >= m.bottom
+    )
+
+
+class Work(QRunnable):
+    def __init__(self, fn: Callable, signal: SignalInstance):
+        super().__init__()
+        self.fn = fn
+        self.signal = signal
+
+    def run(self) -> None:
+        try:
+            value = self.fn()
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            httpx.HTTPError,
+            subprocess.SubprocessError,
+        ) as exc:
+            logger.warning("Worker failed ({})", type(exc).__name__)
+            value = None
+        self.signal.emit(value)
+
+
+class Host(QObject):
+    updated = Signal("QVariantMap")  # ty: ignore[invalid-argument-type]  # Qt named map signal
+    showPage = Signal(str)
+    notice = Signal(str)
+    reply = Signal(str)
+    partial = Signal(str)
+    transcript = Signal(str)
+    completed = Signal(object)
+
+    def __init__(self, app: QApplication, home: Path, smoke: bool = False):
+        super().__init__()
+        self.app = app
+        self.store = Store(home / "jarvis.db")
+        self.p = self.store.p
+        self.engine = Engine()
+        self.busy = ""
+        self.history: list[dict] = []
+        self.results: list[Path] = []
+        self.file_status = ""
+        self.tags: list[str] = []
+        self.message = ""
+        self.utterance: QTextToSpeech | None = None
+        self.mic: QAudioSource | None = None
+        self.buffer = QBuffer(self)
+        self.current = 0
+        self.hidden = 0.0
+        self.click_through = False
+        self.shortcuts = None
+        self.covered = False
+        self.idle = 0.0
+        self.smoke = smoke
+        self.last_save = time.time()
+        self.completed.connect(self.finished)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(2000)
+        self.timeout = QTimer(self)
+        self.timeout.setSingleShot(True)
+        self.timeout.timeout.connect(lambda: self.resolve("dismissed", 0))
+        self.limit = QTimer(self)
+        self.limit.setSingleShot(True)
+        self.limit.timeout.connect(self.stop_audio)
+        self.tray = QSystemTrayIcon(app.windowIcon(), self)
+        self.menu = QMenu()
+        for label, action in [
+            ("Show buddy", "show"),
+            ("Open chat", "Chat"),
+            ("Find files", "Files"),
+            ("Wellness", "Wellness"),
+            ("Model manager", "Models"),
+            ("Settings", "Settings"),
+            ("Start focus", "focus"),
+            ("Pause / resume reminders", "pause"),
+            ("Toggle click-through", "passthrough"),
+            ("Hide for 1 hour", "hide"),
+            ("Quit JARVIS", "quit"),
+        ]:
+            self.menu.addAction(label).triggered.connect(
+                lambda checked=False, a=action: self.action(a)
+            )
+        self.tray.setContextMenu(self.menu)
+        self.tray.setToolTip("JARVIS Mini")
+        self.tray.activated.connect(self.tray_click)
+        if not smoke:
+            self.tray.show()
+            self.shortcuts = Shortcuts(self.action)
+            app.installNativeEventFilter(self.shortcuts)
+        self.snap()
+
+    def tray_click(self, why: QSystemTrayIcon.ActivationReason) -> None:
+        if why == QSystemTrayIcon.ActivationReason.Trigger:
+            self.action("show")
+            self.action("Chat")
+
+    @Slot()
+    def snap(self) -> None:
+        p = self.p
+        rects = [s.availableGeometry() for s in self.app.screens()]
+        if (
+            p.x is None
+            or p.y is None
+            or not any(
+                r.contains(QPoint(p.x + p.size // 2, p.y + p.size // 2)) for r in rects
+            )
+        ):
+            r = self.app.primaryScreen().availableGeometry()
+            p.x, p.y = r.right() - p.size - 36, r.bottom() - p.size - 36
+        self.publish()
+
+    @Slot(int, int)
+    def move(self, x: int, y: int) -> None:
+        self.p.x, self.p.y = x, y
+        self.snap()
+        self.store.save()
+
+    @Slot()
+    def publish(self) -> None:
+        now = time.time()
+        p = self.p.model_dump()
+        battery = psutil.sensors_battery()
+        tasks = self.store.pending()
+        focus = next((int(t["due"] - now) for t in tasks if t["kind"] == "focus"), 0)
+        data = dict(
+            **p,
+            seconds=int(self.store.seconds),
+            counts=self.store.counts(),
+            tasks=tasks,
+            active=self.current,
+            quiet=self.p.paused > now,
+            passthrough=self.click_through,
+            hotkeys=" · ".join(
+                chr(k) + " " + v for k, v in self.shortcuts.registered.items()
+            )
+            if self.shortcuts
+            else "",
+            visible=self.hidden <= now and not self.covered,
+            sleeping=self.idle >= 300,
+            job=self.busy,
+            recording=self.mic is not None,
+            results=[
+                {"name": f.name, "folderName": str(f.parent)} for f in self.results
+            ],
+            status=self.message,
+            fileStatus=self.file_status,
+            recent=self.store.recent(),
+            tags=self.tags,
+            modelName=self.p.ollama or Path(self.p.model).name,
+            voiceName=Path(self.p.whisper).name,
+            loaded=bool(self.engine.loaded),
+            ram=round(psutil.virtual_memory().available / 2**30, 1),
+            battery=f"{battery.percent:.0f}%" if battery else "AC",
+            focus=f"{focus // 60}:{focus % 60:02}" if focus > 0 else "",
+        )
+        self.updated.emit(data)
+
+    def tick(self) -> None:
+        now = time.time()
+        self.idle = inactivity()
+        self.covered = self.p.fullscreen and fullscreen()
+        self.store.tick(now, self.idle)
+        if now - self.last_save > 30:
+            self.store.save()
+            self.last_save = now
+        if (
+            self.engine.loaded
+            and not self.busy
+            and time.monotonic() - self.engine.last > self.p.unload * 60
+        ):
+            self.engine.unload()
+        if (
+            not self.current
+            and self.hidden <= now
+            and not self.covered
+            and now >= self.p.paused
+            and self.idle < 300
+        ):
+            pending = self.store.pending()
+            focusing = any(t["kind"] == "focus" and t["due"] > now for t in pending)
+            for t in pending:
+                if t["due"] <= now and not (focusing and t["kind"] in MESSAGES):
+                    self.current = t["id"]
+                    self.notice.emit(t["title"])
+                    self.timeout.start(15000)
+                    break
+        self.publish()
+
+    @Slot(str, int)
+    def resolve(self, state: str, minutes: int) -> None:
+        self.timeout.stop()
+        if self.current:
+            self.store.finish(self.current, state, time.time(), minutes)
+            self.current = 0
+        self.publish()
+
+    @Slot(int)
+    def cancel(self, key: int) -> None:
+        self.store.finish(key, "cancelled", time.time())
+        if key == self.current:
+            self.current = 0
+            self.timeout.stop()
+        self.publish()
+
+    @Slot(str, "QVariant")
+    def change(self, key: str, value: object) -> None:
+        if key not in (
+            "water",
+            "eyes",
+            "stretch",
+            "motion",
+            "size",
+            "locked",
+            "speech",
+            "top",
+            "fullscreen",
+            "unload",
+            "ollama",
+        ):
+            return
+        if key == "ollama" and value not in self.tags:
+            return
+        if key == "ollama":
+            if self.busy:
+                return
+            self.engine.unload()
+            self.p.model = ""
+        self.p = Preferences.model_validate({**self.p.model_dump(), key: value})
+        self.store.p = self.p
+        if key in MESSAGES:
+            self.store.elapsed[key] = 0
+            for t in self.store.pending():
+                if t["kind"] == key:
+                    self.cancel(t["id"])
+        if key == "speech" and not self.p.speech and self.utterance:
+            self.utterance.stop()
+        self.snap()
+        self.store.save()
+
+    @Slot(str)
+    def action(self, name: str) -> None:
+        now = time.time()
+        if name == "quit":
+            self.app.quit()
+            return
+        if name == "summon":
+            self.action("show")
+            self.action("Chat")
+            return
+        if name == "toggle":
+            name = "show" if self.hidden > now else "hide"
+        if name == "passthrough":
+            self.click_through = not self.click_through
+        elif name == "menu":
+            self.menu.popup(QCursor.pos())
+        elif name == "show":
+            self.hidden = 0
+            self.covered = False
+            self.click_through = False
+            self.snap()
+        elif name == "hide":
+            self.hidden = now + 3600
+        elif name == "pause":
+            self.p.paused = 0 if self.p.paused > now else now + 3600
+            self.store.save()
+        elif name == "focus":
+            if not any(t["kind"] == "focus" for t in self.store.pending()):
+                self.store.schedule("Focus complete", now + 1500, "focus")
+            self.showPage.emit("Wellness")
+        elif name == "test":
+            self.store.schedule("Water break · preview", now, "preview")
+            self.tick()
+        elif name == "stop":
+            self.engine.stop.set()
+            if self.busy in ("Thinking", "Transcribing"):
+                self.engine.unload()
+            if self.utterance:
+                self.utterance.stop()
+        elif name == "clear" and not self.busy:
+            self.history.clear()
+        elif name == "unload" and not self.busy:
+            self.engine.unload()
+        elif name == "ollama":
+            self.start("Checking Ollama", self.list_tags)
+        elif name == "forget" and not self.busy:
+            self.results.clear()
+            self.p.folder = ""
+            self.file_status = ""
+            self.store.save()
+        elif name in ("folder", "model", "whisper") and not self.busy:
+            if name == "folder":
+                path = QFileDialog.getExistingDirectory(
+                    None, "Choose a folder to search"
+                )
+            else:
+                path = QFileDialog.getOpenFileName(
+                    None,
+                    "Choose a trusted local model",
+                    "",
+                    "GGUF (*.gguf)" if name == "model" else "Whisper (*.bin)",
+                )[0]
+            if path:
+                if name == "folder":
+                    self.file_status = ""
+                    self.results.clear()
+                if name == "model":
+                    self.engine.unload()
+                    self.p.ollama = ""
+                setattr(self.p, name, path)
+                self.store.save()
+                self.message = ""
+        else:
+            self.showPage.emit(name)
+        self.publish()
+
+    def list_tags(self) -> list[str]:
+        with httpx.Client(trust_env=False) as client:
+            return local_tags(client)
+
+    def start(self, job: str, fn: Callable) -> None:
+        if self.busy:
+            return
+        self.engine.stop.clear()
+        self.busy = job
+        if job == "Searching":
+            self.file_status = "Searching…"
+        self.message = ""
+        self.publish()
+        QThreadPool.globalInstance().start(Work(fn, self.completed))
+
+    @Slot(object)
+    def finished(self, result: object) -> None:
+        job = self.busy
+        self.busy = ""
+        if self.engine.stop.is_set():
+            self.message = "Stopped."
+            if job == "Searching":
+                self.file_status, self.message = self.message, ""
+            if job == "Thinking":
+                self.reply.emit(self.message)
+        elif result is None:
+            self.message = {
+                "Thinking": "Could not load or query this model. Check the file and available memory.",
+                "Checking Ollama": "No local Ollama service found.",
+                "Searching": "Folder unavailable. Choose another folder.",
+                "Transcribing": "Check the Whisper model and runtime.",
+            }.get(job, "Try again.")
+            if job == "Searching":
+                self.file_status, self.message = self.message, ""
+            if job == "Thinking":
+                self.reply.emit(self.message)
+        elif job == "Searching" and isinstance(result, tuple):
+            self.results, limited = result
+            self.file_status = (
+                "1 match" if len(self.results) == 1 else f"{len(self.results)} matches"
+            ) + (" · Partial results" if limited else "")
+        elif job == "Checking Ollama" and isinstance(result, list):
+            self.tags = result
+            self.message = (
+                "Select a local model" if result else "No local models found."
+            )
+        elif job == "Transcribing":
+            self.transcript.emit(str(result))
+        elif job == "Thinking":
+            self.history.append({"role": "assistant", "content": str(result)})
+            self.history = self.history[-6:]
+            self.respond(str(result))
+        self.publish()
+
+    @Slot(str)
+    def find(self, query: str) -> None:
+        if not self.p.folder or self.busy or not query.strip():
+            return
+        root = Path(self.p.folder)
+        self.results.clear()
+        self.start(
+            "Searching", lambda: search(root, query.strip(), self.engine.stop.is_set)
+        )
+
+    @Slot(int, bool)
+    def open_result(self, index: int, folder: bool) -> None:
+        if not self.p.folder or not 0 <= index < len(self.results):
+            return
+        path = self.results[index]
+        try:
+            if not allowed(path, Path(self.p.folder)):
+                raise FileNotFoundError
+            if folder or path.suffix.lower() not in {
+                ".txt",
+                ".pdf",
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".webp",
+                ".docx",
+                ".xlsx",
+                ".pptx",
+            }:
+                os.startfile(path.parent)
+                if not folder:
+                    self.file_status = "Opened folder for this file type."
+            else:
+                os.startfile(path)
+        except OSError:
+            self.file_status = "Cannot open that result. Search again."
+        self.publish()
+
+    def respond(self, text: str) -> None:
+        self.reply.emit(text)
+        if self.p.speech:
+            if not self.utterance:
+                self.utterance = QTextToSpeech(self)
+            self.utterance.say(text[:800])
+        self.publish()
+
+    @Slot(str)
+    def ask(self, text: str) -> None:
+        text = text.strip()[:2000]
+        if self.busy or not text:
+            return
+        now = time.time()
+        cmd = text.lower().rstrip(".?!")
+        task = parse_reminder(text, now)
+        if task:
+            self.store.schedule(*task)
+            self.respond(
+                f"Reminder saved for {datetime.fromtimestamp(task[1]):%d %b at %H:%M:%S} · {task[0]}"
+            )
+        elif cmd.startswith("remind"):
+            self.respond(
+                "Try “Remind me to stretch in 20 minutes” or “Remind me to call at 7 pm”."
+            )
+        elif cmd.startswith("find "):
+            self.showPage.emit("Files")
+            self.transcript.emit("file:" + text[5:])
+            if self.p.folder:
+                self.find(text[5:])
+            self.respond(
+                "Searching filenames."
+                if self.p.folder
+                else "Choose a folder to search."
+            )
+        elif cmd in ("start focus", "start focus mode", "focus"):
+            self.action("focus")
+            self.respond("Your focus session is on the Wellness page.")
+        elif cmd in (
+            "battery",
+            "status",
+            "battery status",
+            "what is my battery percentage",
+        ):
+            b = psutil.sensors_battery()
+            self.respond(
+                (f"Battery {b.percent:.0f}% · " if b else "")
+                + f"{psutil.virtual_memory().available / 2**30:.1f} GB RAM available."
+            )
+        elif cmd in ("open calculator", "open notepad"):
+            try:
+                subprocess.Popen(
+                    [
+                        str(
+                            Path(os.environ["SystemRoot"])
+                            / "System32"
+                            / (
+                                "calc.exe"
+                                if cmd.endswith("calculator")
+                                else "notepad.exe"
+                            )
+                        )
+                    ]
+                )
+                self.respond("Opening " + cmd[5:] + ".")
+            except OSError:
+                self.respond("I couldn’t launch that application.")
+        elif match := re.fullmatch(
+            r"(?:set (?:a )?)?timer (?:for )?(\d{1,4}) (seconds?|minutes?|hours?)", cmd
+        ):
+            seconds = int(match[1]) * {"s": 1, "m": 60, "h": 3600}[match[2][0]]
+            self.store.schedule("Timer finished", now + seconds)
+            self.respond(f"Timer set for {match[1]} {match[2]}.")
+        elif not (self.p.model or self.p.ollama) or cmd == "help":
+            self.respond(
+                "Try “timer 5 minutes”, “find budget”, “status” or “start focus”. Select a local model in Models for general chat."
+            )
+        else:
+            if (
+                self.p.model
+                and Path(self.p.model).is_file()
+                and not self.engine.loaded
+                and psutil.virtual_memory().available
+                < Path(self.p.model).stat().st_size + 1200 * 1024**2
+            ):
+                self.respond(
+                    "Low available memory. Close other apps or choose a smaller model."
+                )
+                return
+            self.history.append({"role": "user", "content": text})
+            self.start(
+                "Thinking",
+                lambda: self.engine.chat(
+                    self.p.model, self.p.ollama, self.history, self.partial.emit
+                ),
+            )
+
+    @Slot()
+    def record(self) -> None:
+        if self.busy or self.mic:
+            return
+        if not self.p.whisper:
+            self.message = "Choose a Whisper model to use voice."
+            self.action("Models")
+            return
+        fmt = QAudioFormat()
+        fmt.setSampleRate(16000)
+        fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        fmt.setChannelCount(1)
+        device = QMediaDevices.defaultAudioInput()
+        if device.isNull() or not device.isFormatSupported(fmt):
+            self.reply.emit("No compatible 16 kHz microphone available.")
+            return
+        self.buffer.setData(b"")
+        self.buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.mic = QAudioSource(device, fmt, self)
+        self.mic.start(self.buffer)
+        self.limit.start(30000)
+        self.publish()
+
+    @Slot()
+    def stop_audio(self) -> None:
+        if not self.mic:
+            return
+        self.limit.stop()
+        self.mic.stop()
+        self.mic.deleteLater()
+        self.mic = None
+        self.buffer.close()
+        audio = bytes(self.buffer.data().data())
+        self.buffer.setData(b"")
+        if len(audio) > 4000:
+            self.start(
+                "Transcribing", lambda: self.engine.transcribe(self.p.whisper, audio)
+            )
+        else:
+            self.reply.emit(
+                "Hold the microphone while speaking. Check Windows microphone access."
+            )
+            self.publish()
+
+    def close(self) -> None:
+        self.timer.stop()
+        if self.shortcuts:
+            self.app.removeNativeEventFilter(self.shortcuts)
+            self.shortcuts.close()
+        if self.mic:
+            self.mic.stop()
+        self.tray.hide()
+        self.engine.stop.set()
+        self.engine.unload()
+        QThreadPool.globalInstance().waitForDone(3000)
+        self.engine.unload()
+        self.store.save()
+        self.store.db.close()
+
+
+def run(home: Path, smoke: bool = False) -> int:
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(QIcon(str(HERE / "buddy.png")))
+    app.setApplicationName("JARVIS Mini")
+    home.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(home / "instance.lock"))
+    if not lock.tryLock(50):
+        return 0
+    logger.remove()
+    logger.add(home / "jarvis.log", rotation="1 MB", retention=2, diagnose=False)
+    host = Host(app, home, smoke)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("host", host)
+    engine.load(QUrl.fromLocalFile(str(HERE / "Main.qml")))
+    if not engine.rootObjects():
+        return 1
+    host.tick()
+    app.screenRemoved.connect(host.snap)
+    app.aboutToQuit.connect(host.close)
+    if smoke:
+        host.action("Wellness")
+        QTimer.singleShot(500, app.quit)
+    code = app.exec()
+    logger.remove()
+    lock.unlock()
+    return code
