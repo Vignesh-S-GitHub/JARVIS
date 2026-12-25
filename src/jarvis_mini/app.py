@@ -154,6 +154,8 @@ class Host(QObject):
         self.buffer = QBuffer(self)
         self.current = 0
         self.failed = False
+        self.exiting = False
+        self.cpu_samples = 0
         self.hidden = 0.0
         self.click_through = False
         self.shortcuts = None
@@ -272,6 +274,19 @@ class Host(QObject):
             visible=self.hidden <= now and not self.covered,
             sleeping=self.idle >= 300,
             failed=self.failed,
+            exiting=self.exiting,
+            onPower=battery is not None and bool(battery.power_plugged),
+            lowBattery=battery is not None
+            and not battery.power_plugged
+            and battery.percent <= 20,
+            highLoad=self.cpu_samples >= 3,
+            loading=self.busy == "Thinking"
+            and bool(self.p.model)
+            and not self.engine.loaded,
+            countdown=any(
+                task["kind"] == "timer" and 0 < task["due"] - now <= 10
+                for task in tasks
+            ),
             speaking=bool(
                 self.utterance
                 and self.utterance.state() == QTextToSpeech.State.Speaking
@@ -297,6 +312,7 @@ class Host(QObject):
     def tick(self) -> None:
         now = time.time()
         self.idle = inactivity()
+        self.cpu_samples = self.cpu_samples + 1 if psutil.cpu_percent() > 92 else 0
         self.covered = self.p.fullscreen and fullscreen()
         self.store.tick(now, self.idle)
         if now - self.last_save > 30:
@@ -383,7 +399,17 @@ class Host(QObject):
         if name == "Models":
             self.refresh_models()
         if name == "quit":
-            self.app.quit()
+            if (
+                self.p.motion
+                and not self.exiting
+                and not self.covered
+                and self.hidden <= now
+            ):
+                self.exiting = True
+                self.publish()
+                QTimer.singleShot(2050, self.app.quit)
+            else:
+                self.app.quit()
             return
         if name == "summon":
             self.action("show")
@@ -714,7 +740,7 @@ class Host(QObject):
             r"(?:set (?:a )?)?timer (?:for )?(\d{1,4}) (seconds?|minutes?|hours?)", cmd
         ):
             seconds = int(match[1]) * {"s": 1, "m": 60, "h": 3600}[match[2][0]]
-            self.store.schedule("Timer finished", now + seconds)
+            self.store.schedule("Timer finished", now + seconds, "timer")
             self.respond(f"Timer set for {match[1]} {match[2]}.")
         elif not (self.p.model or self.p.ollama) or cmd == "help":
             self.respond(

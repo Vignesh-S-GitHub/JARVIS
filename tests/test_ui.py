@@ -132,7 +132,7 @@ def test_windows(tmp_path, monkeypatch):
 
 def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
     host.timer.stop()
-    assert pet.property("activity") == "wave"
+    assert pet.property("activity") == "startup"
     first = root.grabWindow()
     QTest.qWait(220)
     assert root.grabWindow() != first
@@ -150,7 +150,7 @@ def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
         root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(64, 55)
     )
     assert pet.property("activity") == "land"
-    QTest.qWait(510)
+    QTest.qWait(1060)
     for job, expected in (
         ("Thinking", "think"),
         ("Searching", "search"),
@@ -162,15 +162,25 @@ def check_pet(host: Host, root: QQuickWindow, pet: QObject) -> None:
     host.busy = ""
     host.publish()
     pet.setProperty("demo", True)
-    pet.setProperty("demoIndex", 11)
+    pet.setProperty("demoIndex", 22)
     assert pet.property("activity") == "water"
     pet.setProperty("demo", False)
     host.change("motion", False)
     QTest.qWait(140)
-    start = pet.property("clock")
+    film = pet.findChild(QObject, "petFilm")
+    assert film is not None
+    start = film.property("currentFrame")
     QTest.qWait(100)
-    assert pet.property("clock") == start
+    assert film.property("currentFrame") == start
     host.change("motion", True)
+    # Exercise the on-screen loop past one full blink cycle, then restart it.
+    pet.setProperty("demoIndex", 1)
+    pet.setProperty("demo", True)
+    QTest.qWait(1240)
+    frame = film.property("currentFrame")
+    QTest.qWait(165)
+    assert film.property("currentFrame") != frame
+    pet.setProperty("demo", False)
     host.change("roam", True)
     assert host.p.roam
     host.change("roam", False)

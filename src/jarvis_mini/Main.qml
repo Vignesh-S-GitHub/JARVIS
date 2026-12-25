@@ -88,10 +88,19 @@ Window {
                 buddy.matches = data.results;
             let previous = buddy.s;
             buddy.s = data;
-            if (previous.job && !data.job)
-                avatar.react(data.failed ? "oops" : "celebrate", 1500);
+            if (previous.job && !data.job) {
+                let network = ["Finding models", "Checking Ollama", "Downloading"].includes(previous.job);
+                avatar.react(data.failed ? (network ? "offline" : "oops") : "success", 1750);
+            } else if (data.onPower && previous.onPower === false)
+                avatar.react("charge", 2250);
+            else if (data.lowBattery && !previous.lowBattery)
+                avatar.react("low", 2800);
+            else if (data.highLoad && !previous.highLoad)
+                avatar.react("hot", 1800);
+            else if (data.countdown && !previous.countdown)
+                avatar.react("timer", 2000);
             if (previous.sleeping && !data.sleeping)
-                avatar.react("stretch", 1900);
+                avatar.react("wake", 2100);
             if (!data.visible || !data.motion || !data.roam || data.locked)
                 buddy.stopWalk();
             buddy.locate();
@@ -133,9 +142,10 @@ Window {
         hovered: drag.containsMouse
         pointer: Qt.point(drag.mouseX, drag.mouseY)
         reminder: buddy.alertText
-        percent: progress.value
+        returning: stroll.running && (buddy.walkingBack ? outward.to > 0 : outward.to < 0)
         roaming: stroll.running
     }
+    property bool walkingBack: false
     property real walkOffset: 0
     onWalkOffsetChanged: if (!drag.pressed && s.x !== undefined)
         buddy.x = s.x + Math.round(walkOffset)
@@ -144,7 +154,7 @@ Window {
         interval: 6400
         repeat: true
         onTriggered: {
-            if (avatar.activity !== "idle")
+            if (!["idle", "left", "right"].includes(avatar.activity))
                 return;
             let start = buddy.screen.virtualX;
             let edge = start + buddy.screen.width - buddy.width;
@@ -152,6 +162,7 @@ Window {
             let direction = buddy.x - start > edge - buddy.x ? -1 : 1;
             if (buddy.x + direction * distance >= start && buddy.x + direction * distance <= edge) {
                 outward.to = direction * distance;
+                buddy.walkingBack = false;
                 stroll.start();
                 interval = 18000;
             }
@@ -165,6 +176,9 @@ Window {
             property: "walkOffset"
             duration: 1600
             easing.type: Easing.InOutSine
+        }
+        ScriptAction {
+            script: buddy.walkingBack = true
         }
         NumberAnimation {
             target: buddy
@@ -203,7 +217,7 @@ Window {
             anchors.centerIn: parent
             width: parent.width - 6
             horizontalAlignment: Text.AlignHCenter
-            text: s.recording ? "Listening" : avatar.demo ? avatar.activity : s.job === "Downloading" ? progress.value + "%" : s.job || s.focus || ""
+            text: s.recording ? "Listening" : avatar.demo ? avatar.tour[avatar.demoIndex][1] : s.job === "Downloading" ? progress.value + "%" : s.job || s.focus || ""
             font.pixelSize: 11
             elide: Text.ElideRight
             color: cyan
@@ -507,7 +521,7 @@ Window {
                         hovered: false
                         pointer: Qt.point(0, 0)
                         reminder: buddy.alertText
-                        percent: progress.value
+                        returning: avatar.returning
                         activity: avatar.activity
                         MouseArea {
                             anchors.fill: parent
@@ -1118,15 +1132,27 @@ Window {
                                 pref: "motion"
                             }
                             RowLayout {
-                                Hint {
-                                    text: "Move across the helmet to pet JARVIS. Drag to fly."
+                                Picker {
+                                    id: moveSelector
+                                    objectName: "moveSelector"
+                                    model: avatar.labels
+                                    enabled: !!s.motion
+                                    onActivated: index => avatar.preview(index, true)
                                 }
                                 Btn {
-                                    text: avatar.demo ? "End preview" : "Preview moves"
+                                    text: "Replay"
+                                    enabled: !!s.motion
+                                    onClicked: avatar.preview(moveSelector.currentIndex, true)
+                                }
+                                Btn {
+                                    text: avatar.demo ? "Stop" : "Play all"
                                     primary: true
                                     enabled: !!s.motion
                                     onClicked: avatar.toggleDemo()
                                 }
+                            }
+                            Hint {
+                                text: avatar.demo ? "Previewing   " + avatar.labels[avatar.demoIndex] : "40 moves plus 6 extras. Rub the helmet to pet JARVIS or drag to fly."
                             }
                             SwitchRow {
                                 label: "Short walks when idle"
