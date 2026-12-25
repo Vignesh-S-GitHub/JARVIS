@@ -122,7 +122,7 @@ PROMPT = (
 
 
 DRAFT_PROMPT = (
-    "Write only the requested short text or source code as plain text for Notepad. "
+    "Write only the requested short text or source code as plain text for an editor. "
     "No tools, no Markdown fences or explanations. Keep it under 1000 characters."
 )
 

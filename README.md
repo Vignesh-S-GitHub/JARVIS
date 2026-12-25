@@ -16,6 +16,14 @@ A Windows desktop companion for quick actions and wellness reminders. Commands u
 - Say “Open Notepad”. With the document focused, use Ctrl+Alt+F and say “Write the word hello” or “Write Python code for Hello World”. Short literal input and this example work without a model. For other drafts, such as “Write a Python function to add two numbers”, select a model first. JARVIS previews the proposed text and checks the window and editor again before typing. Selected text can be replaced if you approve. JARVIS never runs or saves the draft. Use Ctrl+Alt+T for literal dictation.
 - Windows uses jarvis.ico for the executable, taskbar, and tray. The vector artwork is in src/jarvis/jarvis.svg. The desktop robot uses separate artwork.
 
+## Focus and speed
+
+Enable **Voice mouse and keyboard control** for VS Code. Click in the document before pressing Ctrl+Alt+F. The listening bubble names a recognized editor. Say “Where am I?” to check detection. JARVIS checks the foreground window and Windows accessibility information locally. It does not send screenshots, filenames or document contents to the model. The app name and inferred language can guide local drafts. API mode shows the request for review.
+
+“Write a program for Hello World” uses a built-in template. In a recognized editor JARVIS uses the file extension, with Python as the fallback. Mention a language to override it. More complex drafts need a model. Check the preview before approving. Switching focus or files can cancel insertion. VS Code terminals, search fields and unsupported editors are not draft targets. Generic mouse and keyboard commands still require confirmation.
+
+Whisper begins loading as soon as recording starts. **Fast English commands** is on by default. Disable it under Settings for automatic language detection and more thorough decoding. Ctrl+Alt+T dictation retains automatic language detection. Fast decoding can trade accuracy for speed.
+
 ## Model Manager
 
 Direct commands work without a language model. Try “Can you launch VS Code?”, “Open a new tab”, “Open Chrome and search YouTube”, then “Search on A2D”. JARVIS opens search URLs in the browser. It uses the active window title to recognize YouTube and remembers a recent YouTube action for two minutes. Say “search Google for …” to choose Google explicitly.
@@ -34,7 +42,7 @@ uv sync --locked
 uv run run.py
 ```
 
-For voice input run `./runtime.ps1` for whisper.cpp and llama.cpp and `./models.ps1` for the optional Whisper Small download. Select the .bin file under Settings → Choose Whisper. Existing models can be reused. Settings, reminders and downloaded models live under `%LOCALAPPDATA%/Jarvis`. Voice clips use temporary files during transcription.
+For voice input run `./runtime.ps1` for whisper.cpp and llama.cpp and `./models.ps1` for the optional Whisper Small download. Select the .bin file under Settings → Choose Whisper. Existing models can be reused. Settings, reminders and downloaded models live under `%LOCALAPPDATA%/Jarvis`. Whisper receives audio through a local pipe. JARVIS does not save a recording.
 
 ## Check and package
 

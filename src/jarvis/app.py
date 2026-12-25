@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
-from . import agent, browser, control, hub, notepad
+from . import agent, browser, control, editor, hub, notepad
 from .core import MESSAGES, Preferences, Store, allowed, parse_reminder, search
 from .voice import Engine
 from .windows import Shortcuts
@@ -152,7 +152,8 @@ class Host(QObject):
         self.model_status = ""
         self.youtube_until = 0.0
         self.channel = ""
-        self.editor_target = (0, 0)
+        self.editor_target: tuple[int, editor.Focus | None] = (0, None)
+        self.voice_focus: editor.Focus | None = None
         self.confirming = False
         self.busy = ""
         self.results: list[Path] = []
@@ -300,6 +301,7 @@ class Host(QObject):
             apiReady=bool(self.secret),
             status=self.message,
             recent=self.store.recent(),
+            editorLabel=self.voice_focus.app if self.mic and self.voice_focus else "",
             voiceName=Path(self.p.whisper).name,
             ram=round(psutil.virtual_memory().available / 2**30, 1),
             battery=f"{battery.percent:.0f}%" if battery else "AC",
@@ -360,6 +362,7 @@ class Host(QObject):
             "size",
             "locked",
             "controls",
+            "fast_commands",
             "top",
             "fullscreen",
         ):
@@ -397,11 +400,7 @@ class Host(QObject):
                 if name == "Dictate" and not target:
                     self.reply.emit("Focus a field")
                     return
-                self.record()
-                if self.mic:
-                    self.dictating = name == "Dictate"
-                    self.target = target
-                    self.publish()
+                self.record(name == "Dictate", target)
             return
         if name == "quit":
             if self.p.motion and self.hidden <= now and not self.smoke:
@@ -428,6 +427,7 @@ class Host(QObject):
         elif name == "hide":
             if self.mic:
                 self._release_mic()
+                self.engine.unload()
             self.hidden = now + 3600
         elif name == "pause":
             self.p.paused = 0 if self.p.paused > now else now + 3600
@@ -559,37 +559,41 @@ class Host(QObject):
 
         self.start("Downloading", install)
 
-    def write_note(self, draft: notepad.Draft, target: int) -> None:
-        focus = notepad.editor(target)
-        if not focus:
-            self.respond("Focus the Notepad document and try again.")
+    def write_note(
+        self, draft: notepad.Draft, target: int, focus: editor.Focus
+    ) -> None:
+        if editor.capture(target, self.p.controls) != focus:
+            self.respond("Editor changed. Nothing typed.")
             return
         self.editor_target = (target, focus)
         if draft.generate:
-            self.plan(draft.text, True)
+            request = draft.text
+            if not self.p.use_api:
+                request = f"Target editor: {focus.app}. {request}"
+            self.plan(request, True)
         else:
             self.review_note(draft.text)
 
     def review_note(self, text: str) -> None:
         target, focus = self.editor_target
-        self.editor_target = (0, 0)
+        self.editor_target = (0, None)
         text = text.replace("\r\n", "\n")
         if not notepad.safe_text(text):
             self.respond("No usable text. Try a shorter request.")
             return
-        if not focus or notepad.editor(target) != focus:
-            self.respond("Notepad focus changed. Nothing typed.")
+        if not focus or editor.capture(target, self.p.controls) != focus:
+            self.respond("Editor focus changed. Nothing typed.")
             return
         if not self.approve(
-            "Insert into Notepad? Selected text may be replaced. Nothing will be saved or run.\n\n"
+            f"Insert into {focus.app}? Selected text may be replaced. Nothing will be saved or run.\n\n"
             + text
         ):
             self.respond("Cancelled")
             return
 
         def insert() -> None:
-            if notepad.editor(target) != focus:
-                self.respond("Notepad focus changed. Nothing typed.")
+            if editor.capture(target, self.p.controls) != focus:
+                self.respond("Editor focus changed. Nothing typed.")
                 return
             self.respond(
                 control.perform(
@@ -704,6 +708,7 @@ class Host(QObject):
         self.publish()
 
     def execute_voice(self, text: str) -> None:
+        focus, self.voice_focus = self.voice_focus, None
         target, self.target = self.target, 0
         dictate, self.dictating = self.dictating, False
         text = " ".join(text.split())
@@ -731,14 +736,40 @@ class Host(QObject):
         if agent.UNSAFE.search(text):
             self.respond("Restricted action. Nothing was run.")
             return
-        draft = notepad.parse(text)
-        if draft and (
-            not text.lower().startswith("type ")
-            or re.search(r"\bnote ?pad\b", text, re.IGNORECASE)
-            or notepad.editor(target)
+        if text.lower() in (
+            "where am i",
+            "what editor am i in",
+            "which editor is active",
         ):
-            self.write_note(draft, target)
+            self.respond(
+                " · ".join(filter(None, [focus.app, focus.language]))
+                if focus
+                else "No supported editor focused"
+            )
             return
+        if re.match(
+            r"^(?:(?:in|inside) (?:vs ?code|visual studio code|note ?pad|the editor)[, ]+)?(?:write|insert|create|generate|make|type) ",
+            text,
+            re.IGNORECASE,
+        ):
+            explicit = re.search(
+                r"\b(note ?pad|vs ?code|visual studio code)\b", text, re.IGNORECASE
+            )
+            if focus:
+                if explicit and (
+                    explicit[1].lower().startswith("note") != (focus.app == "Notepad")
+                ):
+                    self.respond("Focus the requested editor and try again.")
+                    return
+                draft = editor.draft(text, focus)
+                if draft:
+                    self.write_note(draft, target, focus)
+                    return
+            if explicit or not text.lower().startswith("type "):
+                self.respond(
+                    "Focus the document in Notepad or VS Code. Enable voice controls for VS Code."
+                )
+                return
         gesture = control.parse(text)
         if gesture:
             position = QCursor.pos()
@@ -961,7 +992,7 @@ class Host(QObject):
             self.respond("Unsupported action")
 
     @Slot()
-    def record(self) -> None:
+    def record(self, dictating: bool = False, target: int | None = None) -> None:
         if self.busy or self.mic or self.confirming:
             return
         self.target = 0
@@ -979,6 +1010,9 @@ class Host(QObject):
         if device.isNull() or not device.isFormatSupported(fmt):
             self.reply.emit("No compatible 16 kHz microphone available.")
             return
+        self.target = target if target is not None else control.foreground()
+        self.dictating = dictating
+        self.voice_focus = None
         self.buffer.setData(b"")
         self.buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         self.mic = QAudioSource(device, fmt, self)
@@ -988,10 +1022,22 @@ class Host(QObject):
             self._release_mic()
             self._audio_error(error)
             return
+        if not self.smoke:
+            try:
+                self.engine.prepare(
+                    self.p.whisper, self.p.fast_commands and not dictating
+                )
+            except OSError:
+                self._release_mic()
+                self.respond("Whisper runtime unavailable.")
+                return
+        if not dictating:
+            self.voice_focus = editor.capture(self.target, self.p.controls)
         self.limit.start(30000)
         self.publish()
 
     def _audio_error(self, error: QtAudio.Error) -> None:
+        self.engine.unload()
         self.target = 0
         self.dictating = False
         self.message = (
@@ -1029,6 +1075,7 @@ class Host(QObject):
                 "Transcribing", lambda: self.engine.transcribe(self.p.whisper, audio)
             )
         else:
+            self.engine.unload()
             self.reply.emit(
                 "Hold the microphone while speaking. Check Windows microphone access."
             )
@@ -1077,6 +1124,8 @@ def run(home: Path, smoke: bool = False) -> int:
     app.screenRemoved.connect(host.snap)
     app.aboutToQuit.connect(host.close)
     if smoke:
+        if not editor.automation():
+            raise RuntimeError("UI Automation unavailable")
         host.action("Wellness")
         QTimer.singleShot(500, app.quit)
     code = app.exec()

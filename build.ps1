@@ -10,7 +10,9 @@ $archiveIndex = Join-Path $PSScriptRoot 'build\Jarvis\PYZ-00.toc'
 if (Test-Path -LiteralPath $archiveIndex -PathType Leaf) {
     Move-Item -LiteralPath $archiveIndex -Destination "$archiveIndex.previous" -Force
 }
-uv run --locked pyinstaller --distpath $destination --noconfirm --windowed --onedir --name Jarvis --paths src --add-data 'src/jarvis/Main.qml:jarvis' --add-data 'src/jarvis/Pet.qml:jarvis' --add-data 'src/jarvis/Robot.js:jarvis' --icon src/jarvis/jarvis.ico --add-data 'src/jarvis/jarvis.ico:jarvis' --add-data 'src/jarvis/armor.png:jarvis' --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtQuick --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineQuick run.py
+uv run --locked python -c "from comtypes.client import GetModule; GetModule('UIAutomationCore.dll')"
+if ($LASTEXITCODE) {throw 'UI Automation bindings failed'}
+uv run --locked pyinstaller --hidden-import comtypes.gen.UIAutomationClient --distpath $destination --noconfirm --windowed --onedir --name Jarvis --paths src --add-data 'src/jarvis/Main.qml:jarvis' --add-data 'src/jarvis/Pet.qml:jarvis' --add-data 'src/jarvis/Robot.js:jarvis' --icon src/jarvis/jarvis.ico --add-data 'src/jarvis/jarvis.ico:jarvis' --add-data 'src/jarvis/armor.png:jarvis' --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtQuick --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineQuick run.py
 if ($LASTEXITCODE) {throw 'Build failed'}
 foreach ($folder in 'whisper.cpp\Release','llama.cpp') {
     $target="$package\runtime\$folder"

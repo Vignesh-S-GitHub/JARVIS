@@ -43,7 +43,7 @@ def test_windows(tmp_path, monkeypatch):
     check_pet(host, root, pet)
     with monkeypatch.context() as local:
         calls = []
-        local.setattr(host, "record", lambda: calls.append("voice"))
+        local.setattr(host, "record", lambda *args: calls.append("voice"))
         QTest.mouseClick(
             root,
             Qt.MouseButton.LeftButton,

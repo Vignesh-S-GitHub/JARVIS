@@ -123,7 +123,7 @@ def test_notepad_draft_is_only_text(host, monkeypatch):
     monkeypatch.setattr(
         desktop.control, "perform", lambda g, t: notes.append(g.value) or "Done."
     )
-    host.editor_target = (77, 22)
+    host.editor_target = (77, desktop.editor.capture(77, False))
     host.busy = "Drafting"
     host.finished("def example():\r\n    return 42")
     QTest.qWait(250)
@@ -153,3 +153,69 @@ def test_video_followup(host, monkeypatch):
         if not host.busy:
             break
     assert urls[-1] == "https://www.youtube.com/watch?v=abcdefghijk"
+
+
+@pytest.mark.parametrize("outcome", ["same", "other tab", "terminal", "cancel"])
+def test_code_editor(host, monkeypatch, outcome):
+    from PySide6.QtTest import QTest
+
+    editor = desktop.editor
+    selection: list[desktop.editor.Focus | None] = [
+        editor.Focus("VS Code", (1, 2), "JavaScript")
+    ]
+    host.change("controls", True)
+    typed = []
+
+    def confirm(message):
+        assert "VS Code" in message
+        assert 'console.log("Hello, World!");' in message
+        if outcome == "other tab":
+            selection[0] = editor.Focus("VS Code", (1, 3), "Python")
+        if outcome == "terminal":
+            selection[0] = None
+        return outcome != "cancel"
+
+    monkeypatch.setattr(
+        editor,
+        "capture",
+        lambda window, enabled: selection[0] if window == 77 and enabled else None,
+    )
+    monkeypatch.setattr(host, "approve", confirm)
+    monkeypatch.setattr(
+        host, "plan", lambda *args: pytest.fail("local shortcut should bypass planning")
+    )
+    monkeypatch.setattr(
+        desktop.control, "perform", lambda g, t: typed.append(g.value) or "Done."
+    )
+    host.action("Voice")
+    host._release_mic()
+    host.execute_voice("Write a program for hello world.")
+    QTest.qWait(250)
+    assert typed == (['console.log("Hello, World!");'] if outcome == "same" else [])
+
+
+def test_editor_languages():
+    editor = desktop.editor
+    assert editor.language("hello.py - sample - Visual Studio Code") == "Python"
+    assert editor.is_code_field(50004, "native-edit-context", "")
+    assert not editor.is_code_field(50004, "xterm-helper-textarea", "Terminal input")
+    assert not editor.is_code_field(50004, "search", "Search")
+    focus = editor.Focus("VS Code", (1,), "JavaScript")
+    draft = editor.draft("Write a Python program for hello world", focus)
+    assert draft and not draft.generate and draft.text == 'print("Hello, World!")'
+    draft = editor.draft("Write a function to add two numbers", focus)
+    assert draft and draft.generate and "JavaScript" in draft.text
+
+
+def test_voice_warmup_modes(host, monkeypatch):
+    calls = []
+    host.smoke = False
+    host.p.motion = False
+    monkeypatch.setattr(host.engine, "prepare", lambda model, fast: calls.append(fast))
+    for mode in ("Voice", "Dictate", "Voice"):
+        host.action(mode)
+        host._release_mic()
+        if mode == "Dictate":
+            host.change("fast_commands", False)
+    assert calls == [True, False, False]
+    host.smoke = True

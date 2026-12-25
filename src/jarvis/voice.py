@@ -1,8 +1,9 @@
-"""Run local Whisper only for requested voice input."""
+"""Overlap local Whisper startup with capture. Audio stays in memory."""
 
+import io
+import os
 import subprocess
 import sys
-import tempfile
 import threading
 import wave
 from pathlib import Path
@@ -16,35 +17,74 @@ RUNTIME = BASE / "runtime"
 
 
 class Engine:
-    def __init__(self):
-        self.voice: subprocess.Popen | None = None
+    def __init__(self) -> None:
+        self.voice: subprocess.Popen[bytes] | None = None
         self.stop = threading.Event()
+        self.model = ""
 
     def unload(self) -> None:
-        if self.voice and self.voice.poll() is None:
-            self.voice.kill()
-            self.voice.wait(timeout=5)
-        self.voice = None
+        proc, self.voice = self.voice, None
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    def prepare(self, model: str, fast: bool) -> None:
+        self.unload()
+        exe = RUNTIME / "whisper.cpp" / "Release" / "whisper-cli.exe"
+        args = [
+            str(exe),
+            "-m",
+            model,
+            "-f",
+            "-",
+            "-otxt",
+            "-of",
+            "-",
+            "-nt",
+            "-np",
+            "-l",
+            "en" if fast else "auto",
+        ]
+        if fast:
+            args += [
+                "-bs",
+                "1",
+                "-bo",
+                "1",
+                "-nf",
+                "-t",
+                str(min(8, os.cpu_count() or 4)),
+            ]
+        self.model = model
+        self.voice = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            cwd=exe.parent,
+        )
 
     def transcribe(self, model: str, audio: bytes) -> str:
-        exe = RUNTIME / "whisper.cpp" / "Release" / "whisper-cli.exe"
-        with tempfile.TemporaryDirectory() as folder:
-            wav = Path(folder) / "input.wav"
-            with wave.open(str(wav), "wb") as writer:
-                writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-                writer.writeframes(audio)
-            self.voice = subprocess.Popen(
-                [str(exe), "-m", model, "-f", str(wav), "-l", "auto", "-otxt", "-nt"],
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                cwd=exe.parent,
-            )
-            try:
-                if self.voice.wait(timeout=90):
+        if self.voice is None or self.model != model:
+            self.prepare(model, False)
+        proc = self.voice
+        if proc is None or self.stop.is_set():
+            raise RuntimeError("Cancelled")
+        data = io.BytesIO()
+        with wave.open(data, "wb") as writer:
+            writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            writer.writeframes(audio)
+        try:
+            with proc:
+                try:
+                    output, _ = proc.communicate(data.getvalue(), timeout=90)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+                if proc.returncode:
                     raise RuntimeError("Speech recognition failed")
-            except subprocess.TimeoutExpired:
-                self.voice.kill()
-                self.voice.wait()
-                raise
-            return Path(str(wav) + ".txt").read_text(encoding="utf8").strip()
+                return output.decode("utf8").strip()
+        finally:
+            if self.voice is proc:
+                self.voice = None

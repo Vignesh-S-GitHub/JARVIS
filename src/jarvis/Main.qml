@@ -183,7 +183,7 @@ Window {
         transientParent: null
         flags: Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
         color: "transparent"
-        readonly property string message: s.recording ? (s.dictating ? "Dictating…" : "Listening…") : s.job ? s.job + "…" : buddy.feedback
+        readonly property string message: s.recording ? (s.dictating ? "Dictating…" : s.editorLabel ? "Listening · " + s.editorLabel : "Listening…") : s.job ? s.job + "…" : buddy.feedback
         visible: !!message && buddy.visible && !bubble.visible
         width: Math.min(300, Math.max(100, label.implicitWidth + 32))
         height: label.implicitHeight + 30
@@ -928,11 +928,16 @@ Window {
                                 Btn { text: "Choose Whisper"; onClicked: host.action("whisper") }
                             }
                             SwitchRow {
+                                label: "Fast English commands"
+                                pref: "fast_commands"
+                            }
+                            Hint { text: "Turn off for automatic language detection. Dictation always detects the language." }
+                            SwitchRow {
                                 label: "Voice mouse and keyboard control"
                                 pref: "controls"
                             }
                             Hint {
-                                text: "Use Ctrl+Alt+T to dictate text or Ctrl+Alt+F for commands. Press again to finish. Try “move right 50”, “click”, “scroll down”, “press tab” or “type hello”. Input requires approval."
+                                text: "Use Ctrl+Alt+T to dictate text or Ctrl+Alt+F for commands. Press again to finish. Focus a VS Code or Notepad document. Try “where am I” or “write a Hello World program”. JARVIS checks editor focus locally. Input requires approval."
                             }
                             Hint {
                                 text: s.folder || "Search scope · Documents, Downloads and Desktop"

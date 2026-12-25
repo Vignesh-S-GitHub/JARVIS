@@ -19,6 +19,7 @@ class Preferences(BaseModel):
     top: bool = True
     locked: bool = False
     controls: bool = False
+    fast_commands: bool = True
     fullscreen: bool = True
     water: int = Field(45, ge=0, le=240)
     stretch: int = Field(60, ge=0, le=240)
